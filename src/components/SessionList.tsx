@@ -414,6 +414,31 @@ function SplitButton({
   );
 }
 
+/** Runs `action` on ⌘⇧ and `key`, unless typing in a field. A held key only counts once. */
+function useShortcut(key: string, action: (() => void) | null) {
+  useEffect(() => {
+    if (!action) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.metaKey || !e.shiftKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== key) return;
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, [contenteditable]")) return;
+      e.preventDefault();
+      if (!e.repeat) action();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [key, action]);
+}
+
+/** A tooltip's first line, with the shortcut that does what it says. */
+function TooltipLine({ children, shortcut }: { children: ReactNode; shortcut: string | null }) {
+  return (
+    <span className="flex items-center justify-between gap-4">
+      <span>{children}</span>
+      {shortcut && <kbd className="font-sans text-[11px] text-fg-subtle">{shortcut}</kbd>}
+    </span>
+  );
+}
+
 /**
  * A button's mark: the agent a click sends to straight away, which splits the button from its menu;
  * otherwise its bot. A check once its prompt is copied.
@@ -446,9 +471,9 @@ function CopyItem({ after, onSelect }: { after: boolean; onSelect: () => void })
 
 /**
  * "Review": asks for a review of the branch. Another round goes to the session that reviewed it
- * last, while it's connected; otherwise a click opens the menu. The menu asks any other connected
- * session instead, or copies a prompt to paste into any agent; that agent shows up here once it
- * starts on the review.
+ * last, while it's connected (also with ⌘⇧R); otherwise a click opens the menu. The menu asks any
+ * other connected session instead, or copies a prompt to paste into any agent; that agent shows up
+ * here once it starts on the review.
  */
 export function ReviewButton({ worktree }: { worktree: Worktree }) {
   const { activity, current, author, requestOf } = useAgents(worktree);
@@ -465,13 +490,16 @@ export function ReviewButton({ worktree }: { worktree: Worktree }) {
   );
   const again = connected.find((s) => s.id === lastReview?.sessionId) ?? null;
   const others = connected.filter((s) => s.id !== again?.id);
+  const askAgain = again ? () => review.mutate(again.id) : null;
+  const shortcutAction = busy ? null : askAgain;
+  useShortcut("r", shortcutAction);
 
   return (
     <SplitButton
       tooltip={
         again ? (
           <span className="flex flex-col gap-0.5">
-            <span>Ask {sessionName(again)} to review the branch again</span>
+            <TooltipLine shortcut={shortcutAction && "⌘⇧R"}>Ask {sessionName(again)} to review the branch again</TooltipLine>
             {stateOf(again, requestOf(again)) === "busy" && <span className="text-fg-subtle">It's at work right now</span>}
           </span>
         ) : (
@@ -479,7 +507,7 @@ export function ReviewButton({ worktree }: { worktree: Worktree }) {
         )
       }
       disabled={busy}
-      onClick={again ? () => review.mutate(again.id) : null}
+      onClick={askAgain}
       menuLabel="Ask for a review elsewhere"
       menu={
         <>
@@ -511,9 +539,9 @@ export function ReviewButton({ worktree }: { worktree: Worktree }) {
  * "Request changes N": sends the comments an agent hasn't been sent, to address: those it was never
  * asked about and those with something new. Disabled while it has them all, which is when it's at
  * work on them: until a comment is added, or the request is stopped in the agents panel. The author,
- * the session building the branch, is what a click sends to; without one the whole button is a menu
- * of the connected sessions (a reviewer can be asked to make its own suggestions) and a copied
- * prompt for any agent. An agent asked becomes the author.
+ * the session building the branch, is what a click (or ⌘⇧↩) sends to; without one the whole button
+ * is a menu of the connected sessions (a reviewer can be asked to make its own suggestions) and a
+ * copied prompt for any agent. An agent asked becomes the author.
  */
 export function AddressButton({ worktree }: { worktree: Worktree }) {
   const { activity, current, author, requestOf } = useAgents(worktree);
@@ -530,6 +558,9 @@ export function AddressButton({ worktree }: { worktree: Worktree }) {
   const starting = activity.requests.some((r) => r.kind === "implement" && isUnderway(r) && !r.sessionId);
   const empty = threads.length === 0;
   const atWork = !!author && activity.requests.some((r) => r.kind === "implement" && isUnderway(r) && r.sessionId === author.id);
+  const sendToAuthor = author ? () => send.mutate(author.id) : null;
+  const shortcutAction = busy || empty ? null : sendToAuthor;
+  useShortcut("enter", shortcutAction);
 
   const tooltip =
     activity.open.length === 0
@@ -546,7 +577,7 @@ export function AddressButton({ worktree }: { worktree: Worktree }) {
     <SplitButton
       tooltip={
         <span className="flex flex-col gap-0.5">
-          <span>{tooltip}</span>
+          <TooltipLine shortcut={shortcutAction && "⌘⇧↩"}>{tooltip}</TooltipLine>
           {!empty && <span className="text-fg-subtle">{startedBy(threads, activity)}</span>}
           {empty && author && activity.open.length > 0 && (
             <span className="text-fg-subtle">
@@ -557,7 +588,7 @@ export function AddressButton({ worktree }: { worktree: Worktree }) {
         </span>
       }
       disabled={busy || empty}
-      onClick={author ? () => send.mutate(author.id) : null}
+      onClick={sendToAuthor}
       menuLabel="Send the comments elsewhere"
       menu={
         <>
