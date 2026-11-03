@@ -1,6 +1,7 @@
 import {
   hydratePartialDiff,
   type CodeViewItem,
+  type DiffHunksRenderer,
   type DiffLineAnnotation,
   type FileDiffLoadedFiles,
   type FileDiffMetadata,
@@ -14,7 +15,7 @@ import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/api";
 import { unsafeCSS, viewStyle } from "../lib/codeViewStyle";
 import { markCommentedLines } from "../lib/commentedLines";
-import { emptyDiff, hashString, inHunks, isCollapsedByDefault, parsePatch } from "../lib/diff";
+import { emptyDiff, fullDiffOf, hashString, inHunks, isCollapsedByDefault, matchingHunkIndex, parsePatch } from "../lib/diff";
 import { queryClient, useAddThread, useDiffScope } from "../lib/queries";
 import {
   clearMatches,
@@ -90,6 +91,24 @@ async function highlightBeforeExpanding(
   } catch {
     // Only a head start: the library highlights by itself when this fails.
   }
+}
+
+/** Keeps what the reviewer expanded on the same lines when a file's diff gets other hunks. */
+function moveExpansions(
+  { instance }: { instance: unknown },
+  from: FileDiffMetadata,
+  to: FileDiffMetadata,
+) {
+  // Not public: the library has no way to say that hunks moved.
+  const { hunksRenderer, pendingExpansions } = instance as {
+    hunksRenderer: DiffHunksRenderer;
+    pendingExpansions?: { hunkIndex: number }[];
+  };
+  const moved = [...hunksRenderer.getExpandedHunksMap()].map(
+    ([index, region]) => [matchingHunkIndex(from, to, index), region] as const,
+  );
+  hunksRenderer.setExpandedHunksMap(new Map(moved));
+  for (const expansion of pendingExpansions ?? []) expansion.hunkIndex = matchingHunkIndex(from, to, expansion.hunkIndex);
 }
 
 export function DiffView({
@@ -467,6 +486,23 @@ export function DiffView({
     queryClient.invalidateQueries({ queryKey: ["patch", worktree.path] });
   }, [inline, patchVersion, isShown, worktree.path]);
 
+  /**
+   * The file's diff with the import changes that were left out of it, if any. The library takes
+   * an unchanged stretch to be as long on both sides, which they no longer are around a hidden
+   * change: drawing such a stretch fails. So expanding a file shows its import changes.
+   */
+  const scope = useDiffScope(worktree, base);
+  const withHiddenChanges = useCallback(
+    async (fileDiff: FileDiffMetadata) => {
+      const { hideImports, hideWhitespace, revealedThreads } = useStore.getState();
+      if (!hideImports) return null;
+      const options = { ignoreWhitespace: hideWhitespace, hideImports: false };
+      const { patch } = await api.diffPatch(worktree.path, base, scope, options, revealedThreads[worktree.id] ?? []);
+      return fullDiffOf(fileDiff, patch);
+    },
+    [worktree.path, worktree.id, base, scope],
+  );
+
   const pool = useWorkerPool();
   const loadDiffFiles = useCallback(
     async (fileDiff: FileDiffMetadata): Promise<FileDiffLoadedFiles> => {
@@ -478,10 +514,18 @@ export function DiffView({
       if (fileDiff.type === "rename-pure") return { oldFile: null, newFile };
       if (versions.old == null) throw new Error(`${oldPath} is not available`);
       const files = { oldFile: { name: oldPath, contents: versions.old, cacheKey: `${key}:old:${oldPath}` }, newFile };
-      await highlightBeforeExpanding(pool, fileDiff, files);
+      const full = await withHiddenChanges(fileDiff);
+      await highlightBeforeExpanding(pool, full ?? fileDiff, files);
+      if (full) {
+        // In place, as the library goes on to expand this object. It keeps its source (see
+        // `parsePatch`), so it stays like this for as long as the file's patch does.
+        const rendered = localRef.current?.getInstance()?.getRenderedItems().find((item) => item.id === fileDiff.name);
+        if (rendered?.type === "diff") moveExpansions(rendered, fileDiff, full);
+        Object.assign(fileDiff, full);
+      }
       return files;
     },
-    [pool, worktree.path, diff, patchVersion],
+    [pool, worktree.path, diff, patchVersion, withHiddenChanges],
   );
 
   const options = useMemo(

@@ -42,6 +42,28 @@ export function parsePatch(patch: string, previous?: Map<string, FileDiffMetadat
   return byPath;
 }
 
+/** Everything before a file's first hunk. Its `index` line names both versions' blobs. */
+const headerOf = (source: string | undefined) => source?.slice(0, source.indexOf("\n@@"));
+
+/**
+ * `diff`'s file as parsed from `patch`, a patch of the same diff that leaves nothing out, or `null`
+ * if it's no different there.
+ */
+export function fullDiffOf(diff: FileDiffMetadata, patch: string): FileDiffMetadata | null {
+  const full = parsePatch(patch).get(diff.name);
+  const source = sources.get(diff);
+  if (full && sources.get(full) === source) return null;
+  if (!full || headerOf(sources.get(full)) !== headerOf(source)) throw new Error(`${diff.name} has changed`);
+  return full;
+}
+
+/** The hunk of `to` that the gap above hunk `index` of `from` belongs to (past the last: the file's end). */
+export function matchingHunkIndex(from: FileDiffMetadata, to: FileDiffMetadata, index: number): number {
+  const hunk = from.hunks[index];
+  const found = hunk ? to.hunks.findIndex((h) => h.additionStart + h.additionCount >= hunk.additionStart) : -1;
+  return found === -1 ? to.hunks.length : found;
+}
+
 /** Whether a hunk of `diff` holds `line` of the `side` version. */
 export function inHunks(diff: FileDiffMetadata, side: "additions" | "deletions", line: number): boolean {
   return diff.hunks.some((hunk) =>
