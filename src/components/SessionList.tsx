@@ -7,7 +7,7 @@ import { agentLabel, cn, modelLabel } from "../lib/utils";
 import type { AgentSession, ReviewRequest, SessionActivity, Worktree } from "../types";
 import { AgentIcon } from "./AgentIcon";
 import { BuilderBot, ReviewerBot } from "./BotIcons";
-import { IconButton, Tooltip, useJustDone } from "./ui";
+import { IconButton, Tooltip, TooltipLine, useJustDone, useShortcut } from "./ui";
 
 /** A session as the app names it: its title, else its agent. */
 const sessionName = (session: AgentSession) => session.title ?? `${agentLabel(session.agent)} session`;
@@ -411,31 +411,6 @@ function SplitButton({
         {content}
       </DropdownMenuPrimitive.Root>
     </div>
-  );
-}
-
-/** Runs `action` on ⌘⇧ and `key`, unless typing in a field. A held key only counts once. */
-function useShortcut(key: string, action: (() => void) | null) {
-  useEffect(() => {
-    if (!action) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!e.metaKey || !e.shiftKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== key) return;
-      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, [contenteditable]")) return;
-      e.preventDefault();
-      if (!e.repeat) action();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [key, action]);
-}
-
-/** A tooltip's first line, with the shortcut that does what it says. */
-function TooltipLine({ children, shortcut }: { children: ReactNode; shortcut: string | null }) {
-  return (
-    <span className="flex items-center justify-between gap-4">
-      <span>{children}</span>
-      {shortcut && <kbd className="font-sans text-[11px] text-fg-subtle">{shortcut}</kbd>}
-    </span>
   );
 }
 

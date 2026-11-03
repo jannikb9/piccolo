@@ -2,23 +2,26 @@ import { LoaderCircle, Upload } from "lucide-react";
 import { usePullRequests, usePushing, usePushWorktree, useWorktreeMerged } from "../lib/queries";
 import { cn } from "../lib/utils";
 import type { Repo, Worktree } from "../types";
-import { Tooltip } from "./ui";
+import { Tooltip, TooltipLine, useShortcut } from "./ui";
 
 /**
- * Pushes the branch, with a count of the commits the remote branch doesn't have. Plain like the
- * commit picker beside it, so the agents' buttons stay the toolbar's main actions. Always shown,
- * so it stays put; dimmed once everything is pushed. Not shown for a detached HEAD or a merged branch,
- * whose remote branch may well be deleted.
+ * Pushes the branch (also with ⌘⇧P), with a count of the commits the remote branch doesn't have.
+ * Plain like the commit picker beside it, so the agents' buttons stay the toolbar's main actions.
+ * Always shown, so it stays put; dimmed once everything is pushed. Not shown for a detached HEAD or
+ * a merged branch, whose remote branch may well be deleted.
  */
 export function PushButton({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
   const push = usePushWorktree();
   const pushing = usePushing(worktree);
   const merged = useWorktreeMerged(worktree, repo.defaultBranch);
   const pull = usePullRequests(repo)[worktree.branch ?? ""];
-  if (!worktree.branch || merged || pull?.state === "merged") return null;
+  const hidden = !worktree.branch || merged || pull?.state === "merged";
 
   const count = worktree.unpushed;
   const disabled = pushing || count === 0;
+  useShortcut("p", hidden || disabled ? null : () => push.mutate(worktree));
+  if (hidden) return null;
+
   const tooltip = pushing
     ? "Pushing…"
     : count === null
@@ -28,7 +31,7 @@ export function PushButton({ repo, worktree }: { repo: Repo; worktree: Worktree 
         : `Push ${count} ${count === 1 ? "commit" : "commits"}`;
 
   return (
-    <Tooltip label={tooltip}>
+    <Tooltip label={<TooltipLine shortcut={disabled ? null : "⌘⇧P"}>{tooltip}</TooltipLine>}>
       {/* Not `disabled`, which would keep the tooltip from showing. */}
       <button
         type="button"
