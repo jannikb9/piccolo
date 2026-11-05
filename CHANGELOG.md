@@ -5,6 +5,12 @@ installed version when it offers an update, and the release's GitHub page shows 
 release needs a `## <version> — <date>` section before `scripts/release.sh` publishes it. Keep
 each entry on one line, as both show line breaks as they are.
 
+## 1.3.3 — 2026-11-05
+
+- **Syntax highlighting survives expanding**: showing unmodified lines no longer breaks highlighting when import changes are hidden. Expanding such a file now brings its import changes back, so the lines stay aligned.
+- **Shortcuts for the toolbar**: ⌘⇧R asks the connected session that reviewed last for another review, ⌘⇧↩ sends your comments to the session building the branch, and ⌘⇧P pushes the branch. Tooltips show each one while it's available.
+- **Security updates**: rustls and the updater plugin are updated to fix reported vulnerabilities.
+
 ## 1.3.2 — 2026-10-30
 
 - **Pull request status in the sidebar**: open pull requests show GitHub's icons: a draft icon for drafts, the pull request icon once ready for review, in green once approved.
