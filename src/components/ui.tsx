@@ -135,9 +135,14 @@ export function DropdownMenu({ children, items }: { children: ReactNode; items: 
   );
 }
 
-export function IconButton({ label, className, ...props }: ComponentProps<"button"> & { label: string }) {
+export function IconButton({
+  label,
+  shortcut,
+  className,
+  ...props
+}: ComponentProps<"button"> & { label: string; shortcut?: string }) {
   return (
-    <Tooltip label={label}>
+    <Tooltip label={shortcut ? <TooltipLine shortcut={shortcut}>{label}</TooltipLine> : label}>
       <button
         type="button"
         aria-label={label}

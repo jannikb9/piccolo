@@ -58,7 +58,7 @@ import { ContextMenu, DropdownMenu, IconButton, Skeleton, Tooltip, type MenuItem
 export function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const Icon = collapsed ? PanelLeftOpen : PanelLeftClose;
   return (
-    <IconButton label={collapsed ? "Show sidebar" : "Hide sidebar"} onClick={onToggle}>
+    <IconButton label={collapsed ? "Show sidebar" : "Hide sidebar"} shortcut="⌘S" onClick={onToggle}>
       <Icon className="size-4" />
     </IconButton>
   );

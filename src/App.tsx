@@ -145,7 +145,7 @@ export default function App() {
 }
 
 /**
- * The worktree sidebar can be hidden with its titlebar button, View > Toggle Sidebar (⌃⌘S), or by
+ * The worktree sidebar can be hidden with its titlebar button, View > Toggle Sidebar (⌘S), or by
  * dragging its edge past the minimum width. Whether it's hidden is saved with the panel layout.
  */
 function useSidebarCollapse() {

@@ -296,7 +296,7 @@ export function onCheckForUpdates(callback: () => void): () => void {
   return () => void unlisten.then((fn) => fn());
 }
 
-/** Fires when View > Toggle Sidebar is chosen (⌃⌘S). */
+/** Fires when View > Toggle Sidebar is chosen (⌘S). */
 export function onToggleSidebar(callback: () => void): () => void {
   if (!isTauri) return () => {};
   const unlisten = listen("toggle-sidebar", () => callback());
