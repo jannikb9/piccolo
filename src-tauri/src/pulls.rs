@@ -36,16 +36,27 @@ pub async fn pull_requests(repo: String, branches: Vec<String>) -> Result<HashMa
 }
 
 fn find(repo: &Path, branches: &[String]) -> Result<HashMap<String, PullRequest>> {
-    let Some(gh) = programs::find("gh") else { return Ok(HashMap::new()) };
     if branches.is_empty() {
         return Ok(HashMap::new());
     }
     // gh fills in `{owner}` and `{repo}` from the repository's remote. Branches go as raw strings
     // (`-f`): with `-F`, one starting with `@` would be read as a file.
+    let query = format!("query={}", query(branches.len()));
+    let mut args = vec!["api", "graphql", "-f", &query, "-F", "owner={owner}", "-F", "name={repo}"];
+    let fields: Vec<String> = branches.iter().enumerate().map(|(i, branch)| format!("b{i}={branch}")).collect();
+    args.extend(fields.iter().flat_map(|field| ["-f", field.as_str()]));
+    match gh(repo, &args)? {
+        Some(out) => parse(&out, branches),
+        None => Ok(HashMap::new()),
+    }
+}
+
+/// Runs `gh` in `cwd` and returns its output; `None` when it isn't installed.
+pub fn gh(cwd: &Path, args: &[&str]) -> Result<Option<String>> {
+    let Some(gh) = programs::find("gh") else { return Ok(None) };
     let out = Command::new(gh)
-        .current_dir(repo)
-        .args(["api", "graphql", "-f", &format!("query={}", query(branches.len())), "-F", "owner={owner}", "-F", "name={repo}"])
-        .args(branches.iter().enumerate().flat_map(|(i, branch)| ["-f".to_string(), format!("b{i}={branch}")]))
+        .current_dir(cwd)
+        .args(args)
         .env("PATH", std::env::join_paths(programs::search_path()).unwrap_or_default())
         .env("GH_PROMPT_DISABLED", "1")
         .stdin(Stdio::null())
@@ -54,7 +65,7 @@ fn find(repo: &Path, branches: &[String]) -> Result<HashMap<String, PullRequest>
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
-    parse(&String::from_utf8_lossy(&out.stdout), branches)
+    Ok(Some(String::from_utf8_lossy(&out.stdout).into_owned()))
 }
 
 /// One field per branch, `b0`, `b1`…, each with its branch's newest pull requests.

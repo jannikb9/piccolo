@@ -3,6 +3,7 @@ mod comments;
 mod context;
 mod git;
 mod imports;
+mod links;
 mod menu;
 mod navigate;
 mod programs;
@@ -24,13 +25,18 @@ use watch::Watchers;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // First, so that opening the app again (or a link to it) reaches the running one.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| links::show_window(app)))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(PendingUpdate::default())
+        .manage(links::PendingLinks::default())
         .setup(|app| {
             menu::install(app)?;
+            links::listen(app);
             webview::render_at_display_rate(app);
             let handle = app.handle();
             let repos = Repos::load(handle);
@@ -51,6 +57,8 @@ pub fn run() {
             repos::reorder_repos,
             repos::worktree_merged,
             pulls::pull_requests,
+            links::take_pull_links,
+            links::open_pull,
             repos::changed_files,
             repos::diff_patch,
             repos::commits,

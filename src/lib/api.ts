@@ -12,6 +12,8 @@ import {
   mockInstallWorktrunk,
   mockWorktrunkStatus,
   mockAddWorktree,
+  mockOpenPull,
+  mockTakePullLinks,
   mockChangedFiles,
   mockCommits,
   mockDeleteComment,
@@ -59,6 +61,7 @@ import type {
   ReviewRequest,
   SessionActivity,
   SymbolSearch,
+  OpenedPull,
   Thread,
   WorktrunkStatus,
 } from "../types";
@@ -118,6 +121,12 @@ export const api = {
   /** `git fetch` from every remote. */
   fetchRemotes: (repo: string): Promise<void> =>
     isTauri ? invoke("fetch_remotes", { repo }) : new Promise((resolve) => setTimeout(resolve, 1200)),
+
+  /** GitHub pull request URLs from `piccolo://pull` links that arrived since the last call. */
+  takePullLinks: (): Promise<string[]> => (isTauri ? invoke("take_pull_links") : mockTakePullLinks()),
+
+  /** Checks out a GitHub pull request's branch in a worktree of the added repository it belongs to (or finds the worktree that has it). */
+  openPull: (url: string): Promise<OpenedPull> => (isTauri ? invoke("open_pull", { url }) : mockOpenPull(url)),
 
   /** Checks out a branch in a new worktree (or finds the one it's in); resolves to the worktree's id. */
   addWorktree: (repo: string, branch: RemoteBranch): Promise<string> =>
@@ -293,6 +302,13 @@ export const openSettings = () => window.dispatchEvent(new Event("open-settings"
 export function onCheckForUpdates(callback: () => void): () => void {
   if (!isTauri) return () => {};
   const unlisten = listen("check-for-updates", () => callback());
+  return () => void unlisten.then((fn) => fn());
+}
+
+/** Fires when `piccolo://pull` links arrive; `api.takePullLinks` has them. */
+export function onPullLinks(callback: () => void): () => void {
+  if (!isTauri) return () => {};
+  const unlisten = listen("links-received", () => callback());
   return () => void unlisten.then((fn) => fn());
 }
 

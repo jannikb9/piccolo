@@ -74,3 +74,15 @@ post-switch = "piccolo -C '{{ worktree_path }}' connect"
 ```
 
 `piccolo connect` does nothing except tell Piccolo which session works on the worktree, and does nothing when run outside an agent session.
+
+## Opening pull requests from other apps
+
+Other apps can show a GitHub pull request's code in Piccolo with a link:
+
+```
+piccolo://pull?url=<pull request URL, URL-encoded>
+```
+
+For example `open 'piccolo://pull?url=https%3A%2F%2Fgithub.com%2Fowner%2Frepo%2Fpull%2F123'`. Only `https://github.com/<owner>/<repo>/pull/<number>` URLs are opened; other links are ignored.
+
+Piccolo comes to the front, finds the repository among the ones you added by its GitHub remote (any remote, HTTPS or SSH), and selects the worktree with the pull request's branch. Without one, it fetches the branch and creates the worktree, the same way the branch picker does. A pull request from a fork is checked out as a local branch `pr/<number>`, with no upstream to push to. It needs the [GitHub CLI](https://cli.github.com) (`gh`), signed in. Piccolo never commits or pushes on its own.

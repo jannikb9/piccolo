@@ -277,3 +277,10 @@ export type WorktrunkStatus = {
   /** Whether Homebrew is there to install worktrunk with. */
   homebrew: boolean;
 };
+
+/** Where `api.openPull` found or checked out a pull request. */
+export type OpenedPull =
+  /** The worktree with the pull request's branch; its path is its id. */
+  | { kind: "worktree"; path: string }
+  /** None of the added repositories has `repo` (`<owner>/<repo>` on GitHub) as a remote. */
+  | { kind: "missingRepo"; repo: string };

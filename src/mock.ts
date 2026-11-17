@@ -15,6 +15,7 @@ import type {
   FileVersions,
   GeneralThread,
   LineRange,
+  OpenedPull,
   PullRequest,
   RemoteBranch,
   Repo,
@@ -952,6 +953,23 @@ export function mockAddWorktree(repoId: string, branch: string): Promise<string>
   const wt = worktree(repoId, `${repo.name}.${branch.replace(/\//g, "-")}`, branch, { minutes: 0 });
   repo.worktrees.push(wt);
   return new Promise((resolve) => setTimeout(() => resolve(wt.path), 800));
+}
+
+/** `localStorage["mock-pull-link"] = "https://github.com/o/r/pull/1"` opens that link once on load. */
+export function mockTakePullLinks(): Promise<string[]> {
+  const url = localStorage.getItem("mock-pull-link");
+  localStorage.removeItem("mock-pull-link");
+  return delay(url ? [url] : []);
+}
+
+/** Pull requests of a repository named "missing" aren't found; others get a worktree in the first repository. */
+export function mockOpenPull(url: string): Promise<OpenedPull> {
+  const [, owner, repo, number] = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(url) ?? [];
+  if (!number) return Promise.reject(`Not a GitHub pull request: ${url}`);
+  if (repo === "missing") return delay({ kind: "missingRepo", repo: `${owner}/${repo}` });
+  return new Promise((resolve) => setTimeout(resolve, 1200)).then(() =>
+    mockAddWorktree(mockRepos[0].id, `pr/${number}`).then((path) => ({ kind: "worktree", path })),
+  );
 }
 
 /** Takes a moment, like a real push. */

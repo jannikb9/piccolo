@@ -5,6 +5,7 @@ import { flushSync } from "react-dom";
 import { Group, Panel, Separator, useDefaultLayout, useGroupRef, type PanelSize } from "react-resizable-panels";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FilePanel } from "./components/FilePanel";
+import { PullLinks } from "./components/PullLinks";
 import type { DiffViewHandle } from "./components/DiffView";
 import { ReviewPane, Welcome } from "./components/ReviewPane";
 import { SettingsDialog } from "./components/SettingsDialog";
@@ -140,6 +141,7 @@ export default function App() {
       <SettingsDialog />
       <UpdateDialog />
       <WorktrunkDialog />
+      <PullLinks />
     </TooltipPrimitive.Provider>
   );
 }

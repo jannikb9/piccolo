@@ -132,6 +132,11 @@ pub fn fetch(repo: &Path) -> Result<()> {
     remote_git(repo, &["fetch", "--all", "--prune", "--quiet"])
 }
 
+/// Fetches one `refspec` (`+<source>:<destination>`) from `remote`.
+pub fn fetch_ref(repo: &Path, remote: &str, refspec: &str) -> Result<()> {
+    remote_git(repo, &["fetch", "--quiet", "--end-of-options", remote, refspec])
+}
+
 /// Pushes the worktree's branch. One that isn't on the remote yet goes to a branch of the same
 /// name there, which becomes its upstream; otherwise `git push`, so the user's push config applies.
 pub fn push(wt: &Path) -> Result<()> {
