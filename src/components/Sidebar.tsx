@@ -42,6 +42,7 @@ import {
   useReorderRepos,
   useRepos,
   useBranchState,
+  useSwitchToDefault,
   usePushing,
   usePushWorktree,
   useSessions,
@@ -253,6 +254,10 @@ function WorktreeRow({
   const sessions = useSessions(wt).filter((s) => s.running);
   const deleteWorktree = useDeleteWorktree();
   const rename = useRenameWorktree();
+  const switchToDefault = useSwitchToDefault();
+  // The main worktree can go back to the default branch, once its branch is done.
+  const defaultBranch = repo.defaultBranch?.replace(/^origin\//, "");
+  const canSwitchBack = wt.isMain && !!defaultBranch && wt.branch !== defaultBranch;
   const push = usePushWorktree();
   const pushing = usePushing(wt);
   const [renaming, setRenaming] = useState(false);
@@ -290,6 +295,16 @@ function WorktreeRow({
             icon: <Upload className="size-3.5 text-fg-subtle" />,
             shortcut: "P",
             onSelect: () => push.mutate(wt),
+          },
+        ]
+      : []),
+    ...(canSwitchBack
+      ? [
+          {
+            label: `Switch to ${defaultBranch}`,
+            icon: <GitBranch className="size-3.5 text-fg-subtle" />,
+            shortcut: "M",
+            onSelect: () => switchToDefault.mutate(wt),
           },
         ]
       : []),

@@ -67,6 +67,7 @@ pub fn run() {
             repos::add_worktree,
             repos::remove_worktree,
             repos::push_worktree,
+            repos::switch_to_default,
             titles::rename_worktree,
             repos::file_versions,
             comments::list_threads,

@@ -268,6 +268,12 @@ pub async fn push_worktree(path: String) -> Result<()> {
     blocking(move || git::push(Path::new(&path))).await
 }
 
+/// Checks out the default branch in the worktree, see [`git::switch_to_default`]; resolves to its name.
+#[tauri::command]
+pub async fn switch_to_default(path: String) -> Result<String> {
+    blocking(move || git::switch_to_default(Path::new(&path))).await
+}
+
 /// Checks out a branch in a new worktree; resolves to the worktree's path, which is its id.
 #[tauri::command]
 pub async fn add_worktree(repo: String, branch: String, remote_ref: String) -> Result<String> {

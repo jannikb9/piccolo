@@ -453,6 +453,16 @@ export function usePushWorktree() {
   });
 }
 
+/** Checks out the repository's default branch in a worktree, e.g. the main one once its branch is merged. */
+export function useSwitchToDefault() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (worktree: Worktree) => api.switchToDefault(worktree.path),
+    onError: (error) => showError("Couldn't switch branches", String(error)),
+    onSettled: () => client.invalidateQueries({ queryKey: keys.repos }),
+  });
+}
+
 /** Whether the worktree's branch is being pushed, from the toolbar or the sidebar. */
 export function usePushing(worktree: Worktree) {
   return useMutationState({

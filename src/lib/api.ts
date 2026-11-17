@@ -26,6 +26,7 @@ import {
   mockFindSymbol,
   mockRemoteBranches,
   mockPushWorktree,
+  mockSwitchToDefault,
   mockRenameWorktree,
   mockReorderRepos,
   mockReply,
@@ -138,6 +139,10 @@ export const api = {
 
   /** Pushes the worktree's branch; one not on the remote yet gets a same-named branch there. */
   pushWorktree: (path: string): Promise<void> => (isTauri ? invoke("push_worktree", { path }) : mockPushWorktree(path)),
+
+  /** Checks out the default branch in the worktree, up to date with the remote's; resolves to its name. */
+  switchToDefault: (path: string): Promise<string> =>
+    isTauri ? invoke("switch_to_default", { path }) : mockSwitchToDefault(path),
 
   /** Names the work on the worktree at `path`; a blank name goes back to the one from its branch. */
   renameWorktree: (path: string, title: string): Promise<void> =>
