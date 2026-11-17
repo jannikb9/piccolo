@@ -1,4 +1,4 @@
-import { Extension, type Editor } from "@tiptap/core";
+import { Extension, InputRule, type Editor } from "@tiptap/core";
 import { Markdown } from "@tiptap/markdown";
 import { TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
@@ -157,6 +157,38 @@ const CodeFences = Extension.create({
 });
 
 /**
+ * A separator typed on a line after a ⇧↩ line break, which the built-in rule misses, as it only
+ * looks at the start of a block. The line breaks before it go, as a separator already sets the
+ * lines apart, and what follows the cursor moves below it. Only at the top level: a list item's
+ * Markdown puts no blank line above it, which makes the line above a heading once saved.
+ */
+const SeparatorAfterBreak = Extension.create({
+  name: "separatorAfterBreak",
+  addInputRules() {
+    return [
+      new InputRule({
+        find: /(?:---|—-|___\s|\*\*\*\s)$/,
+        handler: ({ state, range }) => {
+          const $end = state.doc.resolve(range.to);
+          const { horizontalRule, paragraph } = state.schema.nodes;
+          let from = range.from;
+          while (state.doc.resolve(from).nodeBefore?.type.name === "hardBreak") from--;
+          if ($end.depth !== 1 || $end.parent.type !== paragraph || from === range.from) return null;
+
+          const rest = $end.parent.content.cut($end.parentOffset);
+          const { tr } = state;
+          tr.delete(from, $end.end());
+          const after = tr.mapping.map($end.after());
+          const separator = horizontalRule.create();
+          tr.insert(after, [separator, paragraph.create(null, rest)]);
+          tr.setSelection(TextSelection.create(tr.doc, after + separator.nodeSize + 1));
+        },
+      }),
+    ];
+  },
+});
+
+/**
  * Pastes Markdown text as what it means, so a pasted list or table arrives formatted. Code
  * copied from an editor (VS Code, Cursor) becomes a code block; inside a code block, text stays
  * text, and rich content (from a web page or this editor) pastes as it is.
@@ -184,8 +216,8 @@ function pasteText(editor: Editor, data: DataTransfer): boolean {
 
 /**
  * A comment field that writes Markdown but shows it rendered as you type, like GitHub's or
- * Linear's editors: `code`, **bold**, "- " lists, ``` code blocks, "> " quotes and `| a | b |`
- * tables turn into what they mean. `value` and `onChange` are the Markdown text.
+ * Linear's editors: `code`, **bold**, "- " lists, ``` code blocks, "> " quotes, --- separators and
+ * `| a | b |` tables turn into what they mean. `value` and `onChange` are the Markdown text.
  */
 export function MarkdownEditor({
   value,
@@ -242,6 +274,7 @@ export function MarkdownEditor({
       TableKit.configure({ table: { resizable: false } }),
       TableShortcuts,
       CodeFences,
+      SeparatorAfterBreak,
       Placeholder.configure({ placeholder }),
       Markdown.configure({ markedOptions: { gfm: true, breaks: true } }),
     ],
