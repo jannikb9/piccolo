@@ -991,7 +991,16 @@ export function mockSwitchToDefault(path: string): Promise<string> {
     wt.autoTitle = autoTitle(wt.branch);
     wt.unpushed = 0;
   }
-  return delay("main");
+  return new Promise((resolve) => setTimeout(() => resolve("main"), 1500));
+}
+
+export function mockRemoveWorktree(path: string): Promise<void> {
+  return new Promise((resolve) =>
+    setTimeout(() => {
+      for (const repo of mockRepos) repo.worktrees = repo.worktrees.filter((w) => w.path !== path);
+      resolve();
+    }, 1500),
+  );
 }
 
 export function mockRenameWorktree(path: string, title: string): Promise<void> {

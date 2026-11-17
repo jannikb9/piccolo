@@ -457,10 +457,27 @@ export function usePushWorktree() {
 export function useSwitchToDefault() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (worktree: Worktree) => api.switchToDefault(worktree.path),
+    mutationKey: ["worktree", "switch"],
+    mutationFn: ({ worktree }: { worktree: Worktree }) => api.switchToDefault(worktree.path),
     onError: (error) => showError("Couldn't switch branches", String(error)),
+    // Still busy until the sidebar shows the new branch.
     onSettled: () => client.invalidateQueries({ queryKey: keys.repos }),
   });
+}
+
+/**
+ * What's being done to the worktree, for its sidebar row: switching branches or being deleted
+ * (including the checks before asking); `null` when nothing is.
+ */
+export function useWorktreeBusy(worktree: Worktree): "switch" | "delete" | null {
+  const busy = useMutationState({
+    filters: { mutationKey: ["worktree"], status: "pending" },
+    select: (mutation) => ({
+      path: (mutation.state.variables as { worktree: Worktree }).worktree.path,
+      doing: mutation.options.mutationKey![1] as "switch" | "delete",
+    }),
+  });
+  return busy.find((b) => b.path === worktree.path)?.doing ?? null;
 }
 
 /** Whether the worktree's branch is being pushed, from the toolbar or the sidebar. */
@@ -474,26 +491,34 @@ export function usePushing(worktree: Worktree) {
 /**
  * Deletes a worktree's folder (keeping its branch) and selects the repository's main worktree.
  * Asks first, unless the branch is merged (checked again first) and nothing uncommitted would be lost.
+ * Checking and deleting show as busy in the worktree's row; the question in between doesn't.
  */
 export function useDeleteWorktree() {
   const client = useQueryClient();
   const selectWorktree = useStore((s) => s.selectWorktree);
-  return useMutation({
-    mutationFn: async ({ worktree, base, merged }: { worktree: Worktree; base: string | null; merged: boolean }) => {
-      if (!merged || worktree.dirty || !(await stillMerged(worktree, base))) {
-        const confirmed = await confirmAction(`Are you sure you want to delete ${worktree.name}?`, "", "Delete");
-        if (!confirmed) return false;
-      }
-      await api.removeWorktree(worktree.repoId, worktree.path, worktree.dirty);
-      return true;
-    },
-    onSuccess: async (deleted, { worktree }) => {
-      if (!deleted) return;
+  const check = useMutation({
+    mutationKey: ["worktree", "delete"],
+    mutationFn: ({ worktree, base, merged }: { worktree: Worktree; base: string | null; merged: boolean }) =>
+      merged && !worktree.dirty ? stillMerged(worktree, base) : Promise.resolve(false),
+  });
+  const remove = useMutation({
+    mutationKey: ["worktree", "delete"],
+    mutationFn: ({ worktree }: { worktree: Worktree }) => api.removeWorktree(worktree.repoId, worktree.path, worktree.dirty),
+    // Still busy until the row is gone.
+    onSuccess: async (_, { worktree }) => {
       selectWorktree(worktree.repoId);
       await client.invalidateQueries({ queryKey: keys.repos });
     },
     onError: (error) => showError("Couldn't delete the worktree", String(error)),
   });
+  return {
+    mutate: async (variables: { worktree: Worktree; base: string | null; merged: boolean }) => {
+      const { worktree } = variables;
+      const merged = await check.mutateAsync(variables).catch(() => false);
+      if (!merged && !(await confirmAction(`Are you sure you want to delete ${worktree.name}?`, "", "Delete"))) return;
+      remove.mutate({ worktree });
+    },
+  };
 }
 
 /**

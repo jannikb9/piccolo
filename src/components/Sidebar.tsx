@@ -43,6 +43,7 @@ import {
   useRepos,
   useBranchState,
   useSwitchToDefault,
+  useWorktreeBusy,
   usePushing,
   usePushWorktree,
   useSessions,
@@ -260,6 +261,7 @@ function WorktreeRow({
   const canSwitchBack = wt.isMain && !!defaultBranch && wt.branch !== defaultBranch;
   const push = usePushWorktree();
   const pushing = usePushing(wt);
+  const busy = useWorktreeBusy(wt);
   const [renaming, setRenaming] = useState(false);
   const branch = wt.branch ?? `detached @ ${wt.head}`;
   // Nothing to push once it's merged: its remote branch may well be deleted by then.
@@ -304,7 +306,7 @@ function WorktreeRow({
             label: `Switch to ${defaultBranch}`,
             icon: <GitBranch className="size-3.5 text-fg-subtle" />,
             shortcut: "M",
-            onSelect: () => switchToDefault.mutate(wt),
+            onSelect: () => switchToDefault.mutate({ worktree: wt }),
           },
         ]
       : []),
@@ -328,8 +330,11 @@ function WorktreeRow({
     );
   const content = (
     <>
-      {pushing ? (
-        <LoaderCircle className="size-3.5 animate-spin text-fg-subtle" aria-label="Pushing" />
+      {pushing || busy ? (
+        <LoaderCircle
+          className="size-3.5 animate-spin text-fg-subtle"
+          aria-label={busy === "delete" ? "Deleting" : busy === "switch" ? `Switching to ${defaultBranch}` : "Pushing"}
+        />
       ) : merged ? (
         <GitMerge className="size-3.5 text-merged" aria-label="Merged" />
       ) : pull?.state === "closed" ? (

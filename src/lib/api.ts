@@ -27,6 +27,7 @@ import {
   mockRemoteBranches,
   mockPushWorktree,
   mockSwitchToDefault,
+  mockRemoveWorktree,
   mockRenameWorktree,
   mockReorderRepos,
   mockReply,
@@ -135,7 +136,7 @@ export const api = {
 
   /** Deletes a linked worktree's folder; its branch stays. `force` discards uncommitted changes. */
   removeWorktree: (repo: string, path: string, force: boolean): Promise<void> =>
-    isTauri ? invoke("remove_worktree", { repo, path, force }) : Promise.resolve(),
+    isTauri ? invoke("remove_worktree", { repo, path, force }) : mockRemoveWorktree(path),
 
   /** Pushes the worktree's branch; one not on the remote yet gets a same-named branch there. */
   pushWorktree: (path: string): Promise<void> => (isTauri ? invoke("push_worktree", { path }) : mockPushWorktree(path)),
