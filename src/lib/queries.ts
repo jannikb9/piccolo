@@ -3,7 +3,7 @@ import { useEffect, useMemo } from "react";
 import { useStore } from "../store";
 import type { DraftImage } from "./images";
 import { toUpload } from "./images";
-import type { AgentSession, ReviewRequest, SessionActivity, Commit, DiffOptions, DiffScope, GeneralThread, LineRange, RemoteBranch, Repo, ScopeMode, Thread, Worktree } from "../types";
+import type { AgentSession, ReviewRequest, SessionActivity, Commit, DiffOptions, DiffScope, GeneralThread, LineRange, PullRequest, RemoteBranch, Repo, ScopeMode, Thread, Worktree } from "../types";
 import {
   api,
   confirmAction,
@@ -57,30 +57,89 @@ export function useRepos() {
 }
 
 /** Whether the worktree's commits are in `base`, so it can go. */
-export function useWorktreeMerged(worktree: Worktree, base: string | null) {
+export function useWorktreeMerged(worktree: Worktree | undefined, base: string | null) {
   return !!useQuery({
-    queryKey: keys.merged(worktree.path, base),
-    queryFn: () => api.worktreeMerged(worktree.path, base),
+    queryKey: keys.merged(worktree?.path ?? "", base),
+    queryFn: () => api.worktreeMerged(worktree!.path, base),
+    enabled: !!worktree,
+    // Keeps the last answer while the base changes (when a pull request's base arrives).
+    placeholderData: sameWorktree(worktree?.path),
   }).data;
+}
+
+const pullsCacheKey = (repoId: string) => `pulls:${repoId}`;
+
+/** The pull requests last read for the repository, kept in the browser storage for the next launch. */
+function cachedPulls(repoId: string): Record<string, PullRequest> | undefined {
+  try {
+    return JSON.parse(localStorage.getItem(pullsCacheKey(repoId)) ?? "null") ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
  * The GitHub pull requests of the repository's worktree branches, by branch. Asking GitHub takes
- * a network request, so they're read again only every few minutes, not on each change.
+ * a network request, so they're read again only every few minutes, not on each change. Meanwhile
+ * (at launch, or when a worktree is added and the branches change) the last ones read are shown.
  */
-export function usePullRequests(repo: Repo) {
+export function usePullRequests(repo: Repo | undefined) {
   // The base branch's own pull requests aren't of interest.
-  const base = repo.defaultBranch?.replace(/^origin\//, "");
-  const branches = [...new Set(repo.worktrees.flatMap((w) => (w.branch && w.branch !== base ? [w.branch] : [])))].sort();
+  const base = repo?.defaultBranch?.replace(/^origin\//, "");
+  const branches = [...new Set((repo?.worktrees ?? []).flatMap((w) => (w.branch && w.branch !== base ? [w.branch] : [])))].sort();
+  const repoId = repo?.id ?? "";
   return (
     useQuery({
-      queryKey: keys.pulls(repo.id, branches),
-      queryFn: () => api.pullRequests(repo.path, branches),
+      queryKey: keys.pulls(repoId, branches),
+      queryFn: async () => {
+        const pulls = await api.pullRequests(repo!.path, branches);
+        try {
+          localStorage.setItem(pullsCacheKey(repoId), JSON.stringify(pulls));
+        } catch {
+          // Only a head start for the next launch.
+        }
+        return pulls;
+      },
       enabled: branches.length > 0,
       staleTime: 5 * 60_000,
       retry: false,
+      placeholderData: (previous, previousQuery) =>
+        (previousQuery?.queryKey[1] === repoId ? previous : undefined) ?? cachedPulls(repoId),
     }).data ?? {}
   );
+}
+
+/**
+ * Whether a pull request still says something about the worktree's branch. GitHub only knows the
+ * pushed commits: a closed or merged pull request applies while the branch has no newer commit.
+ */
+export function pullApplies(pull: PullRequest, worktree: Worktree) {
+  return pull.state === "open" || pull.tip.startsWith(worktree.head);
+}
+
+/**
+ * The worktree's pull request, the branch its changes are compared with (the pull request's base
+ * when it goes into another branch than the default one, e.g. stacked on another pull request),
+ * and whether it's merged: one answer for the sidebar, the toolbar and the diff.
+ */
+export function useBranchState(repo: Repo | undefined, worktree: Worktree | undefined) {
+  const found = usePullRequests(repo)[worktree?.branch ?? ""];
+  const pull = worktree && found && pullApplies(found, worktree) ? found : undefined;
+  const base = pull?.base ?? repo?.defaultBranch ?? null;
+  // Merged as far as git can tell, or its pull request was merged (a squash merge git can't see).
+  const merged = useWorktreeMerged(worktree, base) || pull?.state === "merged";
+  return { pull, base, merged };
+}
+
+/**
+ * Whether the worktree is merged, asked again right now instead of from what's on screen, which
+ * may be minutes old: deleting it without asking depends on it.
+ */
+async function stillMerged(worktree: Worktree, base: string | null) {
+  if (await api.worktreeMerged(worktree.path, base)) return true;
+  if (!worktree.branch) return false;
+  const pulls = await api.pullRequests(worktree.repoId, [worktree.branch]).catch(() => ({}) as Record<string, PullRequest>);
+  return pulls[worktree.branch]?.state === "merged";
 }
 
 /** The branch's own commits, newest first. */
@@ -404,14 +463,14 @@ export function usePushing(worktree: Worktree) {
 
 /**
  * Deletes a worktree's folder (keeping its branch) and selects the repository's main worktree.
- * Asks first, unless the branch is merged and nothing uncommitted would be lost.
+ * Asks first, unless the branch is merged (checked again first) and nothing uncommitted would be lost.
  */
 export function useDeleteWorktree() {
   const client = useQueryClient();
   const selectWorktree = useStore((s) => s.selectWorktree);
   return useMutation({
-    mutationFn: async ({ worktree, merged }: { worktree: Worktree; merged: boolean }) => {
-      if (!merged || worktree.dirty) {
+    mutationFn: async ({ worktree, base, merged }: { worktree: Worktree; base: string | null; merged: boolean }) => {
+      if (!merged || worktree.dirty || !(await stillMerged(worktree, base))) {
         const confirmed = await confirmAction(`Are you sure you want to delete ${worktree.name}?`, "", "Delete");
         if (!confirmed) return false;
       }

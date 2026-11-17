@@ -1,5 +1,5 @@
 import { LoaderCircle, Upload } from "lucide-react";
-import { usePullRequests, usePushing, usePushWorktree, useWorktreeMerged } from "../lib/queries";
+import { useBranchState, usePushing, usePushWorktree } from "../lib/queries";
 import { cn } from "../lib/utils";
 import type { Repo, Worktree } from "../types";
 import { Tooltip, TooltipLine, useShortcut } from "./ui";
@@ -13,9 +13,8 @@ import { Tooltip, TooltipLine, useShortcut } from "./ui";
 export function PushButton({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
   const push = usePushWorktree();
   const pushing = usePushing(worktree);
-  const merged = useWorktreeMerged(worktree, repo.defaultBranch);
-  const pull = usePullRequests(repo)[worktree.branch ?? ""];
-  const hidden = !worktree.branch || merged || pull?.state === "merged";
+  const { merged } = useBranchState(repo, worktree);
+  const hidden = !worktree.branch || merged;
 
   const count = worktree.unpushed;
   const disabled = pushing || count === 0;

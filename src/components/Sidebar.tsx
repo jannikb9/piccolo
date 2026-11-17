@@ -41,15 +41,14 @@ import {
   useRemoveRepo,
   useReorderRepos,
   useRepos,
-  usePullRequests,
+  useBranchState,
   usePushing,
   usePushWorktree,
   useSessions,
-  useWorktreeMerged,
 } from "../lib/queries";
 import { agentLabel, cn, timeAgo } from "../lib/utils";
 import { sortWorktrees, useDiffOptions, useStore } from "../store";
-import type { PullRequest, Repo, Worktree } from "../types";
+import type { Repo, Worktree } from "../types";
 import { AgentIcon } from "./AgentIcon";
 import { BranchPicker } from "./BranchPicker";
 import { ContextMenu, DropdownMenu, IconButton, Skeleton, Tooltip, type MenuItem } from "./ui";
@@ -161,7 +160,6 @@ function RepoSection({ repo, selectedId, shortcuts }: { repo: Repo; selectedId: 
   const collapsed = useStore((s) => !!s.collapsedRepos[repo.id]);
   const toggleRepo = useStore((s) => s.toggleRepo);
   const removeRepo = useRemoveRepo();
-  const pulls = usePullRequests(repo);
   const [pickingBranch, setPickingBranch] = useState(false);
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: repo.id });
 
@@ -221,9 +219,8 @@ function RepoSection({ repo, selectedId, shortcuts }: { repo: Repo; selectedId: 
             {sortWorktrees(repo.worktrees).map((wt) => (
               <li key={wt.id}>
                 <WorktreeRow
+                  repo={repo}
                   worktree={wt}
-                  base={repo.defaultBranch}
-                  pull={wt.branch ? pulls[wt.branch] : undefined}
                   selected={wt.id === selectedId}
                   shortcut={shortcuts.get(wt.id)}
                 />
@@ -238,23 +235,20 @@ function RepoSection({ repo, selectedId, shortcuts }: { repo: Repo; selectedId: 
 }
 
 function WorktreeRow({
+  repo,
   worktree: wt,
-  base,
-  pull,
   selected,
   shortcut,
 }: {
+  repo: Repo;
   worktree: Worktree;
-  base: string | null;
-  pull?: PullRequest;
   selected: boolean;
   shortcut?: number;
 }) {
   const selectWorktree = useStore((s) => s.selectWorktree);
   const chosenScope = useStore((s) => s.scopes[wt.id]);
   const diffOptions = useDiffOptions();
-  // Merged as far as git can tell, or its pull request was merged (a squash merge git can't see yet).
-  const merged = useWorktreeMerged(wt, base) || pull?.state === "merged";
+  const { pull, base, merged } = useBranchState(repo, wt);
   // Only running sessions: the toolbar's agents popover lists the rest.
   const sessions = useSessions(wt).filter((s) => s.running);
   const deleteWorktree = useDeleteWorktree();
@@ -307,7 +301,7 @@ function WorktreeRow({
             label: "Delete worktree",
             icon: <Trash2 className="size-3.5 text-fg-subtle" />,
             shortcut: "D",
-            onSelect: () => deleteWorktree.mutate({ worktree: wt, merged }),
+            onSelect: () => deleteWorktree.mutate({ worktree: wt, base, merged }),
           },
         ]),
   ];

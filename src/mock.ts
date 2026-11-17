@@ -124,12 +124,14 @@ const files: Record<string, MockFile[]> = {
 /** Worktrees whose branch was merged into the base branch. */
 const merged = new Set(["~/projects/spoke-app/nav"]);
 
-/** Branches' pull requests on GitHub. */
+// Every mock worktree is at a41c9e2.
+const tip = "a41c9e2f0d3b7c6e5a4b3c2d1e0f9a8b7c6d5e4f";
+/** Branches' pull requests on GitHub. The logger migration is stacked on the billing webhooks. */
 const pullRequests: Record<string, PullRequest> = {
-  "feat/auth-session-refresh": { number: 412, state: "open", url: "https://github.com/spoke/spoke-app/pull/412", draft: false, approved: true },
-  "agent/refactor-billing-webhooks": { number: 405, state: "open", url: "https://github.com/spoke/spoke-app/pull/405", draft: true, approved: false },
-  "agent/migrate-logger": { number: 398, state: "open", url: "https://github.com/spoke/spoke-app/pull/398", draft: false, approved: false },
-  "fix/nav-overflow": { number: 377, state: "merged", url: "https://github.com/spoke/spoke-app/pull/377", draft: false, approved: true },
+  "feat/auth-session-refresh": { number: 412, state: "open", url: "https://github.com/spoke/spoke-app/pull/412", draft: false, approved: true, base: null, tip },
+  "agent/refactor-billing-webhooks": { number: 405, state: "open", url: "https://github.com/spoke/spoke-app/pull/405", draft: true, approved: false, base: null, tip },
+  "agent/migrate-logger": { number: 398, state: "open", url: "https://github.com/spoke/spoke-app/pull/398", draft: false, approved: false, base: "origin/agent/refactor-billing-webhooks", tip },
+  "fix/nav-overflow": { number: 377, state: "merged", url: "https://github.com/spoke/spoke-app/pull/377", draft: false, approved: true, base: null, tip },
 };
 
 const delay = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 150));

@@ -237,9 +237,10 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
             let args = Args::parse(args, &["--request", "--implement"])?;
             let target = folder.target()?;
             let via = folder.option(&target);
+            let store = Store::open()?;
+            let base = store.review_base(&target);
             match args.value("--request") {
                 Some(id) => {
-                    let store = Store::open()?;
                     let request = store.start_request(&target, request_id(&id)?, caller)?;
                     if request.kind == Kind::Implement {
                         print!("{}", implement_guide(&target, &via, &request.threads, Some(request.id)));
@@ -247,13 +248,13 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
                     }
                     let previous = store.previous_review(&target, &request.agent, request.session_id.as_deref(), request.id)?;
                     let review = Review { id: request.id, since: previous.and_then(|p| p.head) };
-                    print!("{}", guide(&target, &via, Some(&review))?);
+                    print!("{}", guide(&target, base.as_deref(), &via, Some(&review))?);
                 }
                 None if args.has("--implement") => {
                     let only = args.positional.iter().map(|id| thread_id(std::slice::from_ref(id))).collect::<Result<Vec<_>>>()?;
                     print!("{}", implement_guide(&target, &via, &only, None));
                 }
-                None => print!("{}", guide(&target, &via, None)?),
+                None => print!("{}", guide(&target, base.as_deref(), &via, None)?),
             }
             Ok(())
         }
@@ -385,7 +386,7 @@ fn add_comment(store: &mut Store, cwd: &Path, location: &str, side: Side, body: 
     let wt = Path::new(&target.worktree);
     let path = worktree_path(wt, cwd, file)?;
 
-    let base = git::default_branch(Path::new(&target.repo));
+    let base = store.review_base(&target);
     let range = DiffRange::resolve(wt, base.as_deref(), &Scope::All)?;
     let old_path = git::changed_files(wt, base.as_deref(), Scope::All, DiffOptions::default())?
         .into_iter()
@@ -451,13 +452,12 @@ struct Review {
 
 /// Instructions for an agent reviewing the branch, with this branch's base and commands filled in.
 /// `via` is how suggested commands name the worktree (` -C <worktree>`), or empty in it.
-fn guide(target: &Target, via: &str, review: Option<&Review>) -> Result<String> {
+fn guide(target: &Target, base: Option<&str>, via: &str, review: Option<&Review>) -> Result<String> {
     let wt = Path::new(&target.worktree);
     let git = if via.is_empty() { "git".to_string() } else { format!("git -C {}", shell_quote(&target.worktree)) };
     let relative_to = if via.is_empty() { "the current folder" } else { "the worktree" };
     let branch = target.label();
-    let base = git::default_branch(Path::new(&target.repo));
-    let (compared, diff) = match &base {
+    let (compared, diff) = match base {
         Some(base) => {
             let fork = git::merge_base(wt, base)?;
             (
@@ -771,7 +771,7 @@ mod tests {
 
         let (root, wt, _) = fixture("cli-guide");
         let target = Target::of(&wt).unwrap();
-        let in_worktree = guide(&target, "", None).unwrap();
+        let in_worktree = guide(&target, Some("main"), "", None).unwrap();
         assert!(in_worktree.starts_with("# Reviewing feat/x\n"), "{in_worktree}");
         assert!(in_worktree.contains("compared with main, from where it branched off"), "{in_worktree}");
         assert!(in_worktree.contains("`piccolo comment --as <your name> <file>:<line>"), "{in_worktree}");
@@ -784,7 +784,7 @@ mod tests {
 
         // Named from elsewhere, every suggested command names the worktree.
         let via = format!(" -C {}", shell_quote(&target.worktree));
-        let from_elsewhere = guide(&target, &via, None).unwrap();
+        let from_elsewhere = guide(&target, Some("main"), &via, None).unwrap();
         assert!(from_elsewhere.contains(&format!("`piccolo{via} comment --as <your name> <file>:<line>")), "{from_elsewhere}");
         assert!(from_elsewhere.contains(&format!("`git{via} status --short`")), "{from_elsewhere}");
         assert!(from_elsewhere.contains("relative to the worktree"), "{from_elsewhere}");
@@ -792,7 +792,7 @@ mod tests {
         assert!(from_elsewhere.contains(&format!("`piccolo{via} thumbs-up --as <your name> <id>`")), "{from_elsewhere}");
 
         // A requested review says how to finish it, and a second one where to look first.
-        let again = guide(&target, "", Some(&Review { id: 7, since: Some("0123456789abcdef".into()) })).unwrap();
+        let again = guide(&target, Some("main"), "", Some(&Review { id: 7, since: Some("0123456789abcdef".into()) })).unwrap();
         assert!(again.contains("`piccolo done --as <your name> --request 7`"), "{again}");
         assert!(again.contains("when it was at 0123456789. `git diff 0123456789abcdef` shows what changed"), "{again}");
 

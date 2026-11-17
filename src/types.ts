@@ -35,7 +35,7 @@ export type Worktree = {
   updatedAt: number;
 };
 
-/** A branch's newest pull request on GitHub. */
+/** A branch's newest pull request on GitHub that's about the branch as it is (see `tip`). */
 export type PullRequest = {
   number: number;
   state: "open" | "closed" | "merged";
@@ -44,6 +44,16 @@ export type PullRequest = {
   draft: boolean;
   /** Approved by its reviewers, and no one's latest review asks for changes. */
   approved: boolean;
+  /**
+   * The branch it goes into, as the ref to compare with (`origin/<name>`), when that isn't the
+   * repository's default branch, e.g. a pull request stacked on another one.
+   */
+  base: string | null;
+  /**
+   * The branch's commit (full hash) when this was read. A closed or merged pull request has it;
+   * once the branch has a newer commit, that pull request no longer applies.
+   */
+  tip: string;
 };
 
 export type FileStatus = "added" | "modified" | "deleted" | "renamed";

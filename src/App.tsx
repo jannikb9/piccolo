@@ -15,7 +15,7 @@ import { WorktrunkDialog } from "./components/WorktrunkDialog";
 import { shikiThemes } from "./lib/codeThemes";
 import { onToggleSidebar } from "./lib/api";
 import { hashString } from "./lib/diff";
-import { useChangedFiles, useDiffPatch, useDiffScope, useLiveGitData, useRepos, useThreads } from "./lib/queries";
+import { useBranchState, useChangedFiles, useDiffPatch, useDiffScope, useLiveGitData, useRepos, useThreads } from "./lib/queries";
 import { groupIntoSections } from "./lib/sections";
 import { orderedWorktrees, resolveSelection, useDiffOptions, useStore } from "./store";
 import type { GeneralThread, Thread, Worktree } from "./types";
@@ -39,7 +39,8 @@ export default function App() {
     if (resolvedId && resolvedId !== selectedId) selectWorktree(resolvedId);
   }, [resolvedId, selectedId, selectWorktree]);
   const worktree = selection?.worktree;
-  const base = selection?.repo.defaultBranch ?? null;
+  // The default branch, or the base of a pull request into another branch.
+  const { base } = useBranchState(selection?.repo, worktree);
 
   const ordered = useMemo(() => orderedWorktrees(repos.data ?? [], collapsedRepos), [repos.data, collapsedRepos]);
   const shortcuts = useMemo(() => new Map(ordered.slice(0, 9).map((w, i) => [w.id, i + 1])), [ordered]);

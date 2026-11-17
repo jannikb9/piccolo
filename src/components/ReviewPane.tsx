@@ -13,7 +13,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
-import { useAddRepo, useWorktreeMerged } from "../lib/queries";
+import { useAddRepo, useBranchState } from "../lib/queries";
 import { cn, scopeKey, totals } from "../lib/utils";
 import { useStore } from "../store";
 import type { ChangedFile, DiffLayout, DiffPatch, DiffScope, GeneralThread, Repo, Thread, Worktree } from "../types";
@@ -49,6 +49,7 @@ export function ReviewPane({
   viewRef: Ref<DiffViewHandle>;
 }) {
   const query = filesQuery.isError ? filesQuery : patchQuery;
+  const { base } = useBranchState(repo, worktree);
   const hasComments = threads.length > 0 || generalThreads.length > 0;
   const mainRef = useRef<HTMLElement>(null);
   const setNarrowDiff = useStore((s) => s.setNarrowDiff);
@@ -95,10 +96,10 @@ export function ReviewPane({
             >
               {typeof scope === "object" ? (
                 "since" in scope ? "No new commits since you requested changes." : "This commit doesn't change any files."
-              ) : repo.defaultBranch && !(scope === "uncommitted") ? (
+              ) : base && !(scope === "uncommitted") ? (
                 <>
                   <span className="font-mono">{worktree.branch ?? worktree.head}</span> has no differences from{" "}
-                  <span className="font-mono">{repo.defaultBranch}</span>
+                  <span className="font-mono">{base}</span>
                   {scope === "committed" && worktree.dirty && " in its commits"}.
                 </>
               ) : (
@@ -120,7 +121,7 @@ export function ReviewPane({
           <DiffView
             key={`${worktree.id}:${scopeKey(scope)}`}
             worktree={worktree}
-            base={repo.defaultBranch}
+            base={base}
             files={files}
             diff={patchQuery.data!}
             threads={threads}
@@ -149,7 +150,7 @@ function Toolbar({
 }) {
   const { additions, deletions } = totals(files);
   const branch = worktree.branch ?? worktree.head;
-  const merged = useWorktreeMerged(worktree, repo.defaultBranch);
+  const { base, merged } = useBranchState(repo, worktree);
 
   return (
     <header
@@ -157,7 +158,7 @@ function Toolbar({
       className="flex h-13 shrink-0 items-center gap-3 border-b border-border-subtle px-4"
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <BranchChip branch={branch} base={repo.defaultBranch} merged={merged} />
+        <BranchChip branch={branch} base={base} merged={merged} />
         <span className="pointer-events-none ml-2 hidden shrink-0 items-center gap-2 text-[12px] text-fg-subtle @4xl:flex">
           <span className="tabular">
             {files.length} {files.length === 1 ? "file" : "files"}
@@ -168,7 +169,7 @@ function Toolbar({
 
       <div className="ml-auto flex shrink-0 items-center gap-2">
         <DiffOptions />
-        <CommitPicker worktree={worktree} base={repo.defaultBranch} scope={scope} />
+        <CommitPicker worktree={worktree} base={base} scope={scope} />
         <PushButton repo={repo} worktree={worktree} />
         <ReviewButton worktree={worktree} />
         <AddressButton worktree={worktree} />
