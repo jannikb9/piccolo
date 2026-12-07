@@ -56,6 +56,23 @@ export function useRepos() {
   return useQuery({ queryKey: keys.repos, queryFn: api.listRepos });
 }
 
+/**
+ * The added repository and the worktree of a GitHub pull request (`slug` is "owner/name"): the
+ * worktree on its branch, or on `pr/<number>`, as one from a fork is checked out. Reads with this
+ * module's query client, so the pull request view (which has its own) can ask too.
+ */
+export function usePullWorktree(slug: string, number: number, headRef: string) {
+  const repos = useQuery({ queryKey: keys.repos, queryFn: api.listRepos }, queryClient);
+  const ids = repos.data?.map((r) => r.id);
+  const path = useQuery(
+    { queryKey: ["githubRepoPath", slug, ids], queryFn: () => api.githubRepoPath(slug), enabled: !!ids, staleTime: Infinity },
+    queryClient,
+  );
+  const repo = path.data ? repos.data?.find((r) => r.id === path.data || r.path === path.data) : undefined;
+  const worktree = repo?.worktrees.find((w) => w.branch === headRef || w.branch === `pr/${number}`);
+  return { repo, worktree, loading: repos.isPending || path.isPending };
+}
+
 /** Whether the worktree's commits are in `base`, so it can go. */
 export function useWorktreeMerged(worktree: Worktree | undefined, base: string | null) {
   return !!useQuery({

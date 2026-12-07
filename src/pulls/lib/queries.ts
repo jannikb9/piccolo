@@ -24,7 +24,7 @@ export const queryClient = new QueryClient({
       staleTime: 30_000,
       retry: 1,
       // Little polls: GitHub's rate limit is shared with everything using the account. Coming back
-      // to Piccolo refreshes what's shown, if it's older than half a minute, and ⇧⌘R does at once.
+      // to Piccolo refreshes what's shown, if it's older than half a minute, and ⌥⌘R does at once.
       // Only the open pull request is watched, while its checks run.
       refetchOnWindowFocus: true,
     },

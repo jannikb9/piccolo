@@ -1,5 +1,5 @@
 //! The native menu bar: Tauri's default menus plus "Check for Updates…" and "Settings…" (⌘,) in the
-//! app menu, and "Refresh Pull Requests" (⇧⌘R), "Reload" (⌘R) and "Toggle Sidebar" (⌘S) in the View
+//! app menu, and "Refresh Pull Requests" (⌥⌘R; ⇧⌘R is Review), "Reload" (⌘R) and "Toggle Sidebar" (⌘S) in the View
 //! menu.
 
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
@@ -31,7 +31,7 @@ pub fn install(app: &App) -> tauri::Result<()> {
     for item in menu.items()? {
         if let MenuItemKind::Submenu(submenu) = item {
             if submenu.text()? == "View" {
-                let refresh = MenuItem::with_id(handle, REFRESH_PULLS, "Refresh Pull Requests", true, Some("CmdOrCtrl+Shift+R"))?;
+                let refresh = MenuItem::with_id(handle, REFRESH_PULLS, "Refresh Pull Requests", true, Some("Alt+CmdOrCtrl+R"))?;
                 let reload = MenuItem::with_id(handle, RELOAD_ID, "Reload", true, Some("CmdOrCtrl+R"))?;
                 let sidebar = MenuItem::with_id(handle, TOGGLE_SIDEBAR, "Toggle Sidebar", true, Some("CmdOrCtrl+S"))?;
                 submenu.insert_items(&[&refresh, &reload, &sidebar, &PredefinedMenuItem::separator(handle)?], 0)?;

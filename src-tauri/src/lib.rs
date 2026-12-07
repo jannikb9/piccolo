@@ -61,6 +61,7 @@ pub fn run() {
             pulls::pull_requests,
             links::take_pull_links,
             links::open_pull,
+            links::github_repo_path,
             repos::changed_files,
             repos::diff_patch,
             repos::commits,

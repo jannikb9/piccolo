@@ -33,6 +33,9 @@ import { Previews } from "./Previews";
 import { Files } from "./Files";
 import { StackMap } from "./StackMap";
 import { WorktreeButton } from "./WorktreeButton";
+import { CheckOutBanner } from "./CheckOutBanner";
+import { PullReview } from "../../components/PullReview";
+import { usePullWorktree } from "../../lib/queries";
 import { Avatar, CopyButton, IconButton, scrollToSection, Skeleton, Tooltip } from "./ui";
 
 export function PullView({
@@ -90,6 +93,11 @@ export function PullView({
     scroller.current?.scrollTo({ top: 0 });
   }, [repo, number, tab]);
 
+  // Checked out in a worktree, Files changed is that worktree's review.
+  const local = usePullWorktree(repo, number, pull?.headRef ?? "");
+  const review = tab === "files" && pull && local.repo && local.worktree ? <PullReview repo={local.repo} worktree={local.worktree} /> : null;
+  const checkOut = !local.loading && !local.worktree ? <CheckOutBanner url={url} repo={repo} added={!!local.repo} /> : null;
+
   return (
     <main className="flex h-full min-w-0 flex-col bg-bg">
       <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
@@ -124,13 +132,23 @@ export function PullView({
           </IconButton>
         </span>
       </header>
-      <div ref={scroller} data-scroller className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scroller} data-scroller className={cn("min-h-0 flex-1", review ? "flex flex-col" : "overflow-y-auto")}>
         {detail.isPending ? (
           <DetailSkeleton />
         ) : detail.isError ? (
           <p className="selectable p-6 text-del">{String(detail.error.message ?? detail.error)}</p>
         ) : (
-          <Detail pull={detail.data} since={since} viewer={viewer} tab={tab} onTab={setTab} commit={commit} onCommit={setCommit} />
+          <Detail
+            pull={detail.data}
+            since={since}
+            viewer={viewer}
+            tab={tab}
+            onTab={setTab}
+            commit={commit}
+            onCommit={setCommit}
+            review={review}
+            checkOut={checkOut}
+          />
         )}
       </div>
     </main>
@@ -156,6 +174,8 @@ function Detail({
   onTab,
   commit,
   onCommit,
+  review,
+  checkOut,
 }: {
   pull: PullDetail;
   since: string | null;
@@ -164,6 +184,10 @@ function Detail({
   onTab: (tab: Tab) => void;
   commit: string | null;
   onCommit: (oid: string | null) => void;
+  /** The worktree's review, for Files changed, when one has the branch. */
+  review: ReactNode;
+  /** Otherwise, what offers to check the branch out, above the read-only diff. */
+  checkOut: ReactNode;
 }) {
   const { people, bots } = useMemo(() => splitConversation(pull), [pull]);
   /** The failure Failures shows, as `job:index`. */
@@ -175,6 +199,16 @@ function Detail({
       <TabButton active={tab === "files"} onClick={() => onTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={pull.changedFiles} />
     </nav>
   );
+  if (tab === "files" && review)
+    return (
+      <>
+        <div className="shrink-0 space-y-4 px-6 pt-5">
+          <Title pull={pull} />
+          {tabs}
+        </div>
+        <div className="min-h-0 flex-1">{review}</div>
+      </>
+    );
   if (tab === "files")
     return (
       <div className="mx-auto max-w-[1280px] px-6 pt-5 pb-16">
@@ -182,6 +216,7 @@ function Detail({
           <Title pull={pull} />
           {tabs}
         </div>
+        {checkOut}
         <Files pull={pull} commit={commit} onCommit={onCommit} />
       </div>
     );

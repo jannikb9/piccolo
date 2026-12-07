@@ -117,12 +117,26 @@ fn parse_remote_urls(out: &str) -> Vec<(String, String)> {
 /// The first of the added repositories with a remote on the pull request's repository, and that
 /// remote's name.
 fn find_repo(paths: &[String], link: &PullLink) -> Option<(String, String)> {
-    let slug = link.slug().to_ascii_lowercase();
+    find_repo_of(paths, &link.slug())
+}
+
+/// The added repository (its path) with a remote on GitHub's repository `slug` ("owner/name"),
+/// and that remote's name.
+fn find_repo_of(paths: &[String], slug: &str) -> Option<(String, String)> {
+    let slug = slug.to_ascii_lowercase();
     paths.iter().find_map(|path| {
         let out = git::git(Path::new(path), &["config", "--get-regexp", r"^remote\..*\.url$"]).ok()?;
         let (remote, _) = parse_remote_urls(&out).into_iter().find(|(_, url)| github_slug(url).as_deref() == Some(&slug))?;
         Some((path.clone(), remote))
     })
+}
+
+/// The path of the added repository whose remote is GitHub's repository `slug` ("owner/name"), so
+/// a pull request listed from GitHub can be shown in the worktree with its branch.
+#[tauri::command]
+pub async fn github_repo_path(repos: State<'_, Repos>, slug: String) -> Result<Option<String>> {
+    let paths = repos.paths();
+    blocking(move || Ok(find_repo_of(&paths, &slug).map(|(path, _)| path))).await
 }
 
 /// Links that arrived and the UI hasn't taken yet.

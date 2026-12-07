@@ -1,7 +1,7 @@
 /**
  * GitHub pull requests: the sidebar's Pull requests tab and the pull request it shows. They read
  * GitHub with the `gh` CLI's account (src-tauri/src/github.rs), through a query client of their
- * own, which refreshes when the window comes back to the front and on ⇧⌘R (lib/queries.ts).
+ * own, which refreshes when the window comes back to the front and on ⌥⌘R (lib/queries.ts).
  */
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, type ReactNode } from "react";

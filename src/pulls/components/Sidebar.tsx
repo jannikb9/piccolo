@@ -34,7 +34,7 @@ export function PullsHeaderButtons() {
   return (
     <>
       <AddPull />
-      <Tooltip label={lists.dataUpdatedAt ? `Updated ${timeAgo(new Date(lists.dataUpdatedAt).toISOString())} ago · ⇧⌘R` : "Refresh"}>
+      <Tooltip label={lists.dataUpdatedAt ? `Updated ${timeAgo(new Date(lists.dataUpdatedAt).toISOString())} ago · ⌥⌘R` : "Refresh"}>
         <button
           type="button"
           aria-label="Refresh"

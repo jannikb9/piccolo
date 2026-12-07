@@ -974,6 +974,11 @@ export function mockOpenPull(url: string): Promise<OpenedPull> {
   );
 }
 
+/** Every GitHub repository is the first placeholder repository's, so pull requests can be checked out. */
+export function mockGithubRepoPath(_slug: string): Promise<string | null> {
+  return delay(mockRepos[0].path);
+}
+
 /** Takes a moment, like a real push. */
 export function mockPushWorktree(path: string): Promise<void> {
   for (const wt of mockRepos.flatMap((r) => r.worktrees)) {

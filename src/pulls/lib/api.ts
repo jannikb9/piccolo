@@ -177,7 +177,7 @@ export async function notify(title: string, body: string, onClick?: () => void):
   };
 }
 
-/** Calls `handler` when "Refresh Pull Requests" (⇧⌘R) is chosen in the menu. */
+/** Calls `handler` when "Refresh Pull Requests" (⌥⌘R) is chosen in the menu. */
 export function onRefresh(handler: () => void): () => void {
   if (!isTauri) return () => {};
   const unlisten = listen("refresh-pulls", handler);

@@ -6,12 +6,16 @@ import { keys } from "../lib/queries";
 import { useStore } from "../store";
 
 /** Pull requests asked for in the app (the Pull requests tab), waiting for `PullLinks` to open them. */
-const requested: string[] = [];
+const requested: { url: string; showWorktree: boolean }[] = [];
 let wake: (() => void) | null = null;
 
-/** Opens a GitHub pull request's branch in its worktree, as a `piccolo://pull` link does. */
-export function openPullInWorktree(url: string) {
-  requested.push(url);
+/**
+ * Opens a GitHub pull request's branch in its worktree, as a `piccolo://pull` link does. With
+ * `showWorktree` false, the sidebar stays on the Pull requests tab: the pull request view then
+ * shows the worktree's code itself.
+ */
+export function openPullInWorktree(url: string, { showWorktree = true }: { showWorktree?: boolean } = {}) {
+  requested.push({ url, showWorktree });
   wake?.();
 }
 
@@ -29,7 +33,7 @@ export function PullLinks() {
   const [opening, setOpening] = useState<string | null>(null);
 
   useEffect(() => {
-    const open = async (url: string) => {
+    const open = async (url: string, showWorktree = true) => {
       const [, repo, number] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(url) ?? [];
       setOpening(`${repo}#${number}`);
       try {
@@ -49,7 +53,7 @@ export function PullLinks() {
         // be listed before it's selected, or the selection falls back to another one.
         await client.invalidateQueries({ queryKey: keys.repos, refetchType: "all" });
         selectWorktree(opened.path);
-        setSidebarTab("worktrees");
+        if (showWorktree) setSidebarTab("worktrees");
       } catch (e) {
         await showError(`Couldn't open pull request ${repo}#${number}`, String(e));
       } finally {
@@ -60,7 +64,8 @@ export function PullLinks() {
     let queue = Promise.resolve();
     const take = () => {
       queue = queue.then(async () => {
-        for (const url of [...(await api.takePullLinks()), ...requested.splice(0)]) await open(url);
+        for (const url of await api.takePullLinks()) await open(url);
+        for (const { url, showWorktree } of requested.splice(0)) await open(url, showWorktree);
       });
     };
     const unlisten = onPullLinks(take);

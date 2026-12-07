@@ -13,6 +13,7 @@ import {
   mockWorktrunkStatus,
   mockAddWorktree,
   mockOpenPull,
+  mockGithubRepoPath,
   mockTakePullLinks,
   mockChangedFiles,
   mockCommits,
@@ -129,6 +130,9 @@ export const api = {
 
   /** Checks out a GitHub pull request's branch in a worktree of the added repository it belongs to (or finds the worktree that has it). */
   openPull: (url: string): Promise<OpenedPull> => (isTauri ? invoke("open_pull", { url }) : mockOpenPull(url)),
+
+  /** The added repository (its path) with a remote on GitHub's repository `slug` ("owner/name"), if any. */
+  githubRepoPath: (slug: string): Promise<string | null> => (isTauri ? invoke("github_repo_path", { slug }) : mockGithubRepoPath(slug)),
 
   /** Checks out a branch in a new worktree (or finds the one it's in); resolves to the worktree's id. */
   addWorktree: (repo: string, branch: RemoteBranch): Promise<string> =>
