@@ -4,18 +4,16 @@ import type { Repo, Worktree } from "../types";
 import { AgentActions, DiffControls } from "./ReviewPane";
 import { ReviewGroup } from "./WorktreeReview";
 
-const noop = () => {};
-
 /**
- * A pull request's code in the worktree that has its branch, as the Worktrees tab shows it: the
+ * A pull request's code in the worktree that has its branch, for Files changed: the
  * changed files beside the diff, with local comments and agents. Its own query client, as it sits
- * in the pull request view. Its toolbar's parts are in the pull request's rows instead:
+ * in the pull request view. The diff's controls and the agents are in the pull request's rows:
  * `PullAgentActions` and `PullDiffControls`.
  */
 export function PullReview({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <ReviewGroup repo={repo} worktree={worktree} sidebarCollapsed={false} onToggleSidebar={noop} toolbar={false} />
+      <ReviewGroup repo={repo} worktree={worktree} />
     </QueryClientProvider>
   );
 }

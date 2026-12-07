@@ -48,8 +48,11 @@ export function PullsHeaderButtons() {
   );
 }
 
-/** The pull requests that matter to you, by section, with a filter above them. */
-export function PullList() {
+/**
+ * The pull requests that matter to you, by section, with a filter above them. `local` comes
+ * first: the local pull requests, which show also when GitHub can't be read.
+ */
+export function PullList({ local }: { local?: ReactNode }) {
   const lists = usePullLists();
   const filter = useStore((s) => s.filter);
   const onFilter = useStore((s) => s.setFilter);
@@ -84,6 +87,7 @@ export function PullList() {
         </label>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+        {local}
         {lists.isPending ? (
           <ListSkeleton />
         ) : lists.isError ? (
@@ -155,7 +159,7 @@ export function PullList() {
   );
 }
 
-function Section({
+export function Section({
   title,
   count,
   unread,

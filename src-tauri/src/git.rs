@@ -82,56 +82,6 @@ fn parse_worktree_list(out: &str) -> Vec<WorktreeEntry> {
     entries
 }
 
-/// A branch on a remote, to check out in a new worktree.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteBranch {
-    /// The local branch name, e.g. `feat/x` for `origin/feat/x`.
-    pub name: String,
-    /// `origin/feat/x`.
-    pub remote_ref: String,
-    pub author: String,
-    pub subject: String,
-    /// Commit date of the tip, epoch ms.
-    pub updated_at: u64,
-}
-
-/// Remote branches as of the last fetch, most recently committed first. A branch on several
-/// remotes is listed once, from the remote where it moved last.
-pub fn remote_branches(repo: &Path) -> Result<Vec<RemoteBranch>> {
-    let format = "%(refname:lstrip=2)%00%(symref)%00%(authorname)%00%(committerdate:unix)%00%(subject)";
-    let out = git(repo, &["for-each-ref", "--sort=-committerdate", &format!("--format={format}"), "refs/remotes"])?;
-    Ok(parse_remote_branches(&out))
-}
-
-fn parse_remote_branches(out: &str) -> Vec<RemoteBranch> {
-    let mut seen = std::collections::HashSet::new();
-    out.lines()
-        .filter_map(|line| {
-            let mut fields = line.split('\0');
-            let remote_ref = fields.next()?;
-            // `origin/HEAD` points at the default branch.
-            if !fields.next()?.is_empty() {
-                return None;
-            }
-            let (_, name) = remote_ref.split_once('/')?;
-            Some(RemoteBranch {
-                name: name.to_string(),
-                remote_ref: remote_ref.to_string(),
-                author: fields.next()?.to_string(),
-                updated_at: fields.next()?.parse::<u64>().ok()? * 1000,
-                subject: fields.next().unwrap_or_default().to_string(),
-            })
-        })
-        .filter(|b| seen.insert(b.name.clone()))
-        .collect()
-}
-
-/// Updates the remote branches from every remote, dropping ones deleted there.
-pub fn fetch(repo: &Path) -> Result<()> {
-    remote_git(repo, &["fetch", "--all", "--prune", "--quiet"])
-}
-
 /// Fetches one `refspec` (`+<source>:<destination>`) from `remote`.
 pub fn fetch_ref(repo: &Path, remote: &str, refspec: &str) -> Result<()> {
     remote_git(repo, &["fetch", "--quiet", "--end-of-options", remote, refspec])
@@ -186,33 +136,6 @@ fn remote_git(cwd: &Path, args: &[&str]) -> Result<()> {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
     Ok(())
-}
-
-/// Checks out the repository's default branch in `wt`, e.g. the main worktree once its branch is
-/// merged, and returns its name. The local branch is created from the remote one if needed, and
-/// brought up to date with it when that's a fast-forward (after fetching it; offline, from what
-/// was fetched before). Refuses while there are uncommitted changes, which would come along.
-pub fn switch_to_default(wt: &Path) -> Result<String> {
-    let base = default_branch(wt).ok_or("No main or master branch found")?;
-    if worktree_status(wt)?.dirty {
-        return Err("Commit or stash the uncommitted changes first.".into());
-    }
-    let remote = base.strip_prefix("origin/");
-    let name = remote.unwrap_or(&base).to_string();
-    if remote.is_some() {
-        let _ = remote_git(wt, &["fetch", "--quiet", "origin", "--end-of-options", &name]);
-    }
-    // Through `remote_git`: checking out runs the user's hooks, which need their PATH.
-    if git(wt, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok() {
-        remote_git(wt, &["switch", "--quiet", "--end-of-options", &name])?;
-        if remote.is_some() {
-            // A local branch that went its own way stays as it is.
-            let _ = remote_git(wt, &["merge", "--ff-only", "--quiet", "--end-of-options", &base]);
-        }
-    } else {
-        remote_git(wt, &["switch", "--quiet", "--create", &name, "--track", "--end-of-options", &base])?;
-    }
-    Ok(name)
 }
 
 /// Checks out `branch` in a new worktree (or finds the one it's already checked out in) and
@@ -1035,21 +958,6 @@ mod tests {
         assert!(list[3].prunable);
     }
 
-    #[test]
-    fn parses_remote_branches() {
-        let out = "origin/HEAD\0refs/remotes/origin/main\0Ann\01700000000\0Release\n\
-                   origin/feat/x\0\0Bob\01700000100\0Add x\n\
-                   upstream/feat/x\0\0Bob\01600000000\0Older x\n\
-                   upstream/main\0\0Ann\01600000000\0\n";
-        let branches = parse_remote_branches(out);
-        let names: Vec<_> = branches.iter().map(|b| b.remote_ref.as_str()).collect();
-        assert_eq!(names, ["origin/feat/x", "upstream/main"]);
-        assert_eq!(branches[0].name, "feat/x");
-        assert_eq!(branches[0].author, "Bob");
-        assert_eq!(branches[0].subject, "Add x");
-        assert_eq!(branches[0].updated_at, 1_700_000_100_000);
-    }
-
     /// Without worktrunk: a remote-only branch gets a tracking branch in a sibling folder.
     #[test]
     fn adds_worktrees_for_remote_branches() {
@@ -1067,12 +975,6 @@ mod tests {
         run(&upstream, &["checkout", "-q", "main"]);
         run(&root, &["clone", "-q", "upstream", "app"]);
         let repo = root.join("app");
-
-        let branches = remote_branches(&repo).unwrap();
-        let rows = branches.iter().find(|b| b.name == "feat/rows").unwrap();
-        assert_eq!(rows.remote_ref, "origin/feat/rows");
-        assert_eq!(rows.subject, "Make rows clickable");
-        assert!(!branches.iter().any(|b| b.name == "HEAD"));
 
         git_add_worktree(&repo, "feat/rows", "origin/feat/rows").unwrap();
         let wt = root.join("app.feat-rows");
@@ -1378,51 +1280,6 @@ mod tests {
         git_remove_worktree(&repo, wt.to_str().unwrap(), true).unwrap();
         assert!(!wt.exists());
         assert_eq!(list_worktrees(&repo).unwrap().len(), 1);
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn switches_back_to_the_default_branch() {
-        let root = std::env::temp_dir().join(format!("review-git-switch-test-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let origin = root.join("origin");
-        let repo = root.join("repo");
-        fs::create_dir_all(&origin).unwrap();
-        let run = |cwd: &Path, args: &[&str]| git(cwd, args).unwrap();
-        run(&origin, &["init", "-q", "-b", "main"]);
-        run(&origin, &["config", "user.email", "t@example.com"]);
-        run(&origin, &["config", "user.name", "Test"]);
-        fs::write(origin.join("a.txt"), "one\n").unwrap();
-        run(&origin, &["add", "."]);
-        run(&origin, &["commit", "-q", "-m", "init"]);
-        run(&root, &["clone", "-q", origin.to_str().unwrap(), repo.to_str().unwrap()]);
-        run(&repo, &["config", "user.email", "t@example.com"]);
-        run(&repo, &["config", "user.name", "Test"]);
-        run(&repo, &["switch", "-q", "-c", "feat"]);
-        fs::write(repo.join("a.txt"), "two\n").unwrap();
-        run(&repo, &["commit", "-qam", "two"]);
-        // Meanwhile, main moves on.
-        fs::write(origin.join("b.txt"), "b\n").unwrap();
-        run(&origin, &["add", "."]);
-        run(&origin, &["commit", "-qm", "other"]);
-        let origin_main = run(&origin, &["rev-parse", "main"]);
-
-        // Not with uncommitted changes.
-        fs::write(repo.join("a.txt"), "dirty\n").unwrap();
-        assert!(switch_to_default(&repo).is_err());
-        run(&repo, &["checkout", "--", "a.txt"]);
-
-        assert_eq!(switch_to_default(&repo).unwrap(), "main");
-        assert_eq!(run(&repo, &["symbolic-ref", "--short", "HEAD"]).trim(), "main");
-        assert_eq!(run(&repo, &["rev-parse", "HEAD"]), origin_main);
-        assert!(git(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/feat"]).is_ok());
-
-        // Without a local main, it's created from the remote one.
-        run(&repo, &["switch", "-q", "feat"]);
-        run(&repo, &["branch", "-q", "-D", "main"]);
-        assert_eq!(switch_to_default(&repo).unwrap(), "main");
-        assert_eq!(run(&repo, &["rev-parse", "HEAD"]), origin_main);
-        assert_eq!(run(&repo, &["rev-parse", "--abbrev-ref", "main@{upstream}"]).trim(), "origin/main");
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -3,7 +3,7 @@ import type { MouseEvent } from "react";
 import { openLink } from "../lib/api";
 import { stackBelow, stackUrl } from "../lib/stacks";
 import { cn } from "../lib/utils";
-import { useFollow } from "../lib/follow";
+import { useStore } from "../store";
 import type { PullDetail, Stack, StackLayer } from "../types";
 import { ChecksIcon, PullStateIcon } from "./Sidebar";
 import { CopyButton, IconButton, SectionTitle, Tooltip } from "./ui";
@@ -15,7 +15,7 @@ import { CopyButton, IconButton, SectionTitle, Tooltip } from "./ui";
  */
 export function StackMap({ pull }: { pull: PullDetail & { stack: Stack } }) {
   const { stack } = pull;
-  const follow = useFollow();
+  const follow = useStore((s) => s.follow);
   const below = new Set(stackBelow(pull).map((l) => l.number));
   const url = stackUrl(pull.repo, stack);
   const open = (layer: StackLayer) => (e: MouseEvent) => (e.metaKey ? openLink(layer.url) : follow(`${pull.repo}#${layer.number}`));

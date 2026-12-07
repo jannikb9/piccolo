@@ -11,7 +11,6 @@ import {
   mockInstallUpdate,
   mockInstallWorktrunk,
   mockWorktrunkStatus,
-  mockAddWorktree,
   mockOpenPull,
   mockGithubRepoPath,
   mockTakePullLinks,
@@ -25,12 +24,8 @@ import {
   mockFileText,
   mockFileVersions,
   mockFindSymbol,
-  mockRemoteBranches,
   mockPushWorktree,
-  mockSwitchToDefault,
   mockRemoveWorktree,
-  mockRenameWorktree,
-  mockReorderRepos,
   mockReply,
   mockCopyPrompt,
   mockRequestReview,
@@ -44,6 +39,9 @@ import {
   mockPullRequests,
   mockThreads,
   mockWorktreeMerged,
+  mockLocalPulls,
+  mockEditLocalPull,
+  mockSetLocalPullClosed,
 } from "../mock";
 import type { ImageUpload } from "./images";
 import type {
@@ -58,8 +56,8 @@ import type {
   FileVersions,
   GeneralThread,
   LineRange,
+  LocalPull,
   PullRequest,
-  RemoteBranch,
   Repo,
   ReviewRequest,
   SessionActivity,
@@ -79,16 +77,22 @@ export const api = {
   /** Resolves to the repository root, which is also the id of its main worktree. */
   addRepo: (path: string): Promise<string> => invoke("add_repo", { path }),
 
-  removeRepo: (id: string): Promise<void> => (isTauri ? invoke("remove_repo", { id }) : Promise.resolve()),
-
-  /** Saves the sidebar order of repositories. */
-  reorderRepos: (ids: string[]): Promise<void> => (isTauri ? invoke("reorder_repos", { ids }) : mockReorderRepos(ids)),
-
   /** Whether the worktree's commits are in `base` (merged, squash-merged or rebased), so it can go. */
   worktreeMerged: (path: string, base: string | null): Promise<boolean> =>
     isTauri ? invoke("worktree_merged", { path, base }) : mockWorktreeMerged(path),
 
   /** The newest GitHub pull request of each of `branches`, by branch; none without the GitHub CLI. */
+  localPulls: (): Promise<LocalPull[]> => (isTauri ? invoke("list_local_pulls") : mockLocalPulls()),
+
+  /** Opens a local pull request for the branch of the worktree at `path`. */
+
+  /** `null` keeps the title or the description as it is. */
+  editLocalPull: (id: number, title: string | null, body: string | null): Promise<LocalPull> =>
+    isTauri ? invoke("edit_local_pull", { id, title, body }) : mockEditLocalPull(id, title, body),
+
+  setLocalPullClosed: (id: number, closed: boolean): Promise<LocalPull> =>
+    isTauri ? invoke("set_local_pull_closed", { id, closed }) : mockSetLocalPullClosed(id, closed),
+
   pullRequests: (repo: string, branches: string[]): Promise<Record<string, PullRequest>> =>
     isTauri ? invoke("pull_requests", { repo, branches }) : mockPullRequests(branches),
 
@@ -117,14 +121,6 @@ export const api = {
   listThreads: (path: string, base: string | null, scope: DiffScope): Promise<(Thread | GeneralThread)[]> =>
     isTauri ? invoke("list_threads", { path, base, scope }) : mockThreads(path),
 
-  /** Remote branches as of the last fetch, most recently committed first. */
-  remoteBranches: (repo: string): Promise<RemoteBranch[]> =>
-    isTauri ? invoke("remote_branches", { repo }) : mockRemoteBranches(),
-
-  /** `git fetch` from every remote. */
-  fetchRemotes: (repo: string): Promise<void> =>
-    isTauri ? invoke("fetch_remotes", { repo }) : new Promise((resolve) => setTimeout(resolve, 1200)),
-
   /** GitHub pull request URLs from `piccolo://pull` links that arrived since the last call. */
   takePullLinks: (): Promise<string[]> => (isTauri ? invoke("take_pull_links") : mockTakePullLinks()),
 
@@ -134,24 +130,12 @@ export const api = {
   /** The added repository (its path) with a remote on GitHub's repository `slug` ("owner/name"), if any. */
   githubRepoPath: (slug: string): Promise<string | null> => (isTauri ? invoke("github_repo_path", { slug }) : mockGithubRepoPath(slug)),
 
-  /** Checks out a branch in a new worktree (or finds the one it's in); resolves to the worktree's id. */
-  addWorktree: (repo: string, branch: RemoteBranch): Promise<string> =>
-    isTauri ? invoke("add_worktree", { repo, branch: branch.name, remoteRef: branch.remoteRef }) : mockAddWorktree(repo, branch.name),
-
   /** Deletes a linked worktree's folder; its branch stays. `force` discards uncommitted changes. */
   removeWorktree: (repo: string, path: string, force: boolean): Promise<void> =>
     isTauri ? invoke("remove_worktree", { repo, path, force }) : mockRemoveWorktree(path),
 
   /** Pushes the worktree's branch; one not on the remote yet gets a same-named branch there. */
   pushWorktree: (path: string): Promise<void> => (isTauri ? invoke("push_worktree", { path }) : mockPushWorktree(path)),
-
-  /** Checks out the default branch in the worktree, up to date with the remote's; resolves to its name. */
-  switchToDefault: (path: string): Promise<string> =>
-    isTauri ? invoke("switch_to_default", { path }) : mockSwitchToDefault(path),
-
-  /** Names the work on the worktree at `path`; a blank name goes back to the one from its branch. */
-  renameWorktree: (path: string, title: string): Promise<void> =>
-    isTauri ? invoke("rename_worktree", { path, title }) : mockRenameWorktree(path, title),
 
   /** Resolves to the new thread's id. */
   addThread: (args: {
@@ -321,6 +305,19 @@ export function onPullLinks(callback: () => void): () => void {
   const unlisten = listen("links-received", () => callback());
   return () => void unlisten.then((fn) => fn());
 }
+
+/** Fires when File > Clean Up Worktrees… is chosen (⇧⌘K), or the sidebar's button (`openCleanUp`). */
+export function onCleanUpWorktrees(callback: () => void): () => void {
+  const onEvent = () => callback();
+  window.addEventListener("clean-up-worktrees", onEvent);
+  const unlisten = isTauri ? listen("clean-up-worktrees", onEvent) : null;
+  return () => {
+    window.removeEventListener("clean-up-worktrees", onEvent);
+    void unlisten?.then((fn) => fn());
+  };
+}
+
+export const openCleanUp = () => window.dispatchEvent(new Event("clean-up-worktrees"));
 
 /** Fires when View > Toggle Sidebar is chosen (⌘S). */
 export function onToggleSidebar(callback: () => void): () => void {

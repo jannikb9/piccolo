@@ -1,9 +1,9 @@
-import { focusManager, QueryClient, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { focusManager, QueryClient, useMutation, useMutationState, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { useStore } from "../store";
 import type { DraftImage } from "./images";
 import { toUpload } from "./images";
-import type { AgentSession, ReviewRequest, SessionActivity, Commit, DiffOptions, DiffScope, GeneralThread, LineRange, PullRequest, RemoteBranch, Repo, ScopeMode, Thread, Worktree } from "../types";
+import type { AgentSession, ReviewRequest, SessionActivity, Commit, DiffOptions, DiffScope, GeneralThread, LineRange, LocalPull, PullRequest, Repo, ScopeMode, Thread, Worktree } from "../types";
 import {
   api,
   confirmAction,
@@ -27,6 +27,7 @@ export const queryClient = new QueryClient({
 
 export const keys = {
   repos: ["repos"] as const,
+  localPulls: ["localPulls"] as const,
   merged: (path: string, base: string | null) => ["merged", path, base] as const,
   pulls: (repoId: string, branches: string[]) => ["pulls", repoId, branches] as const,
   commits: (path: string, base: string | null) => ["commits", path, base] as const,
@@ -73,15 +74,19 @@ export function usePullWorktree(slug: string, number: number, headRef: string) {
   return { repo, worktree, loading: repos.isPending || path.isPending };
 }
 
-/** Whether the worktree's commits are in `base`, so it can go. */
-export function useWorktreeMerged(worktree: Worktree | undefined, base: string | null) {
-  return !!useQuery({
+function mergedQuery(worktree: Worktree | undefined, base: string | null) {
+  return {
     queryKey: keys.merged(worktree?.path ?? "", base),
     queryFn: () => api.worktreeMerged(worktree!.path, base),
     enabled: !!worktree,
     // Keeps the last answer while the base changes (when a pull request's base arrives).
     placeholderData: sameWorktree(worktree?.path),
-  }).data;
+  };
+}
+
+/** Whether the worktree's commits are in `base`, so it can go. */
+export function useWorktreeMerged(worktree: Worktree | undefined, base: string | null) {
+  return !!useQuery(mergedQuery(worktree, base)).data;
 }
 
 const pullsCacheKey = (repoId: string) => `pulls:${repoId}`;
@@ -95,35 +100,38 @@ function cachedPulls(repoId: string): Record<string, PullRequest> | undefined {
   }
 }
 
+/** The query for `usePullRequests`, also asked for all repositories at once (`useWorktreeOverview`). */
+function pullRequestsQuery(repo: Repo | undefined) {
+  // The base branch's own pull requests aren't of interest.
+  const base = repo?.defaultBranch?.replace(/^origin\//, "");
+  const branches = [...new Set((repo?.worktrees ?? []).flatMap((w) => (w.branch && w.branch !== base ? [w.branch] : [])))].sort();
+  const repoId = repo?.id ?? "";
+  return {
+    queryKey: keys.pulls(repoId, branches),
+    queryFn: async () => {
+      const pulls = await api.pullRequests(repo!.path, branches);
+      try {
+        localStorage.setItem(pullsCacheKey(repoId), JSON.stringify(pulls));
+      } catch {
+        // Only a head start for the next launch.
+      }
+      return pulls;
+    },
+    enabled: branches.length > 0,
+    staleTime: 5 * 60_000,
+    retry: false,
+    placeholderData: (previous: Record<string, PullRequest> | undefined, previousQuery?: { queryKey: readonly unknown[] }) =>
+      (previousQuery?.queryKey[1] === repoId ? previous : undefined) ?? cachedPulls(repoId),
+  };
+}
+
 /**
  * The GitHub pull requests of the repository's worktree branches, by branch. Asking GitHub takes
  * a network request, so they're read again only every few minutes, not on each change. Meanwhile
  * (at launch, or when a worktree is added and the branches change) the last ones read are shown.
  */
 export function usePullRequests(repo: Repo | undefined) {
-  // The base branch's own pull requests aren't of interest.
-  const base = repo?.defaultBranch?.replace(/^origin\//, "");
-  const branches = [...new Set((repo?.worktrees ?? []).flatMap((w) => (w.branch && w.branch !== base ? [w.branch] : [])))].sort();
-  const repoId = repo?.id ?? "";
-  return (
-    useQuery({
-      queryKey: keys.pulls(repoId, branches),
-      queryFn: async () => {
-        const pulls = await api.pullRequests(repo!.path, branches);
-        try {
-          localStorage.setItem(pullsCacheKey(repoId), JSON.stringify(pulls));
-        } catch {
-          // Only a head start for the next launch.
-        }
-        return pulls;
-      },
-      enabled: branches.length > 0,
-      staleTime: 5 * 60_000,
-      retry: false,
-      placeholderData: (previous, previousQuery) =>
-        (previousQuery?.queryKey[1] === repoId ? previous : undefined) ?? cachedPulls(repoId),
-    }).data ?? {}
-  );
+  return useQuery(pullRequestsQuery(repo)).data ?? {};
 }
 
 /**
@@ -157,6 +165,94 @@ async function stillMerged(worktree: Worktree, base: string | null) {
   if (!worktree.branch) return false;
   const pulls = await api.pullRequests(worktree.repoId, [worktree.branch]).catch(() => ({}) as Record<string, PullRequest>);
   return pulls[worktree.branch]?.state === "merged";
+}
+
+/** Local pull requests, which agents open with `piccolo pr create`. With this module's query client. */
+export function useLocalPulls() {
+  return useQuery({ queryKey: keys.localPulls, queryFn: api.localPulls }, queryClient);
+}
+
+/** Where a worktree's branch stands: its pull request is open, merged or closed, or it has none. */
+export type WorktreeState = "open" | "merged" | "closed" | "none";
+
+export type WorktreeEntry = {
+  repo: Repo;
+  worktree: Worktree;
+  /** Its branch's local pull request, open or closed. */
+  local: LocalPull | undefined;
+  /** Its branch's pull request on GitHub, while it applies to the branch as it is. */
+  github: PullRequest | undefined;
+  /** The branch its changes go into: the GitHub pull request's base, else the default branch. */
+  base: string | null;
+  merged: boolean;
+  state: WorktreeState;
+};
+
+/**
+ * Every worktree of the repositories Piccolo knows, with its pull requests: the sidebar's local
+ * pull requests and Clean Up Worktrees. Reads with this module's query client, as the sidebar's
+ * pull requests have their own. A repository first seen with a local pull request (an agent ran
+ * `piccolo pr create` in it) is read again, so its worktrees show.
+ */
+export function useWorktreeOverview(): { loading: boolean; entries: WorktreeEntry[] } {
+  const repos = useQuery({ queryKey: keys.repos, queryFn: api.listRepos }, queryClient);
+  const locals = useLocalPulls();
+  const list = repos.data ?? NO_REPOS;
+  const pulls = useQueries({ queries: list.map(pullRequestsQuery) }, queryClient);
+  const worktrees = list.flatMap((repo, i) =>
+    repo.worktrees.map((worktree) => {
+      const found = pulls[i]?.data?.[worktree.branch ?? ""];
+      const github = found && pullApplies(found, worktree) ? found : undefined;
+      return { repo, worktree, github, base: github?.base ?? repo.defaultBranch ?? null };
+    }),
+  );
+  const merged = useQueries({ queries: worktrees.map(({ worktree, base }) => mergedQuery(worktree, base)) }, queryClient);
+
+  const unknownRepo = locals.data?.some((l) => !list.some((r) => r.id === l.repo));
+  useEffect(() => {
+    if (unknownRepo && repos.data) queryClient.invalidateQueries({ queryKey: keys.repos });
+  }, [unknownRepo, repos.data]);
+
+  const entries = worktrees.map(({ repo, worktree, github, base }, i): WorktreeEntry => {
+    const local = worktree.branch ? locals.data?.find((l) => l.repo === repo.id && l.branch === worktree.branch) : undefined;
+    // The default branch is what others merge into, not merged itself.
+    const onBase = !!worktree.branch && worktree.branch === repo.defaultBranch?.replace(/^origin\//, "");
+    const isMerged = !onBase && (!!merged[i]?.data || github?.state === "merged");
+    const state: WorktreeState = isMerged
+      ? "merged"
+      : github
+        ? github.state === "closed" ? "closed" : "open"
+        : local
+          ? local.closed ? "closed" : "open"
+          : "none";
+    return { repo, worktree, local, github, base, merged: isMerged, state };
+  });
+  return { loading: repos.isPending || locals.isPending, entries };
+}
+
+const NO_REPOS: Repo[] = [];
+
+/** Changes a local pull request's title and/or description (`null` keeps it). */
+export function useEditLocalPull() {
+  return useMutation(
+    {
+      mutationFn: ({ id, title, body }: { id: number; title: string | null; body: string | null }) => api.editLocalPull(id, title, body),
+      onError: (error) => showError("Couldn't change the pull request", String(error)),
+      onSettled: () => queryClient.invalidateQueries({ queryKey: keys.localPulls }),
+    },
+    queryClient,
+  );
+}
+
+export function useSetLocalPullClosed() {
+  return useMutation(
+    {
+      mutationFn: ({ id, closed }: { id: number; closed: boolean }) => api.setLocalPullClosed(id, closed),
+      onError: (error) => showError("Couldn't change the pull request", String(error)),
+      onSettled: () => queryClient.invalidateQueries({ queryKey: keys.localPulls }),
+    },
+    queryClient,
+  );
 }
 
 /** The branch's own commits, newest first. */
@@ -400,62 +496,17 @@ export const useSetThreadDismissed = () =>
 
 export const useDeleteComment = () => useCommentMutation((id: number) => api.deleteComment(id));
 
-/** Loading on hover makes the click feel instant. */
-export function prefetchWorktree(worktree: Worktree, base: string | null, scope: DiffScope, options: DiffOptions) {
-  queryClient.prefetchQuery({
-    queryKey: keys.files(worktree.path, base, scope, options),
-    queryFn: () => api.changedFiles(worktree.path, base, scope, options),
-  });
-  const reveal = useStore.getState().revealedThreads[worktree.id] ?? NONE;
-  queryClient.prefetchQuery({
-    queryKey: keys.patch(worktree.path, base, scope, options, reveal),
-    queryFn: () => api.diffPatch(worktree.path, base, scope, options, reveal),
-  });
-}
-
-/** Picks a folder, adds its repository and selects the repository's main worktree. */
+/** Picks a folder and adds its repository, so its worktrees are listed. */
 export function useAddRepo() {
   const client = useQueryClient();
-  const selectWorktree = useStore((s) => s.selectWorktree);
   return useMutation({
     mutationFn: async () => {
       const folder = await pickRepoFolder();
       return folder ? api.addRepo(folder) : null;
     },
     onSuccess: async (root) => {
-      if (!root) return;
-      await client.invalidateQueries({ queryKey: keys.repos });
-      selectWorktree(root);
+      if (root) await client.invalidateQueries({ queryKey: keys.repos });
     },
-  });
-}
-
-export function useRemoveRepo() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: api.removeRepo,
-    onSuccess: (_, id) => client.setQueryData<Repo[]>(keys.repos, (repos) => repos?.filter((r) => r.id !== id)),
-  });
-}
-
-/** Names the work on a worktree; shows the new name right away, and the old one again if it fails. */
-export function useRenameWorktree() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ worktree, title }: { worktree: Worktree; title: string }) => api.renameWorktree(worktree.path, title),
-    onMutate: ({ worktree, title }) => {
-      const name = title.trim().split(/\s+/).join(" ");
-      client.setQueryData<Repo[]>(keys.repos, (repos) =>
-        repos?.map((r) => ({
-          ...r,
-          worktrees: r.worktrees.map((w) =>
-            w.id === worktree.id ? { ...w, title: name && name !== w.autoTitle ? name : null } : w,
-          ),
-        })),
-      );
-    },
-    onError: (error) => showError("Couldn't rename the worktree", String(error)),
-    onSettled: () => client.invalidateQueries({ queryKey: keys.repos }),
   });
 }
 
@@ -470,28 +521,16 @@ export function usePushWorktree() {
   });
 }
 
-/** Checks out the repository's default branch in a worktree, e.g. the main one once its branch is merged. */
-export function useSwitchToDefault() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationKey: ["worktree", "switch"],
-    mutationFn: ({ worktree }: { worktree: Worktree }) => api.switchToDefault(worktree.path),
-    onError: (error) => showError("Couldn't switch branches", String(error)),
-    // Still busy until the sidebar shows the new branch.
-    onSettled: () => client.invalidateQueries({ queryKey: keys.repos }),
-  });
-}
-
 /**
- * What's being done to the worktree, for its sidebar row: switching branches or being deleted
- * (including the checks before asking); `null` when nothing is.
+ * What's being done to the worktree: being deleted (including the checks before asking); `null`
+ * when nothing is.
  */
-export function useWorktreeBusy(worktree: Worktree): "switch" | "delete" | null {
+export function useWorktreeBusy(worktree: Worktree): "delete" | null {
   const busy = useMutationState({
     filters: { mutationKey: ["worktree"], status: "pending" },
     select: (mutation) => ({
       path: (mutation.state.variables as { worktree: Worktree }).worktree.path,
-      doing: mutation.options.mutationKey![1] as "switch" | "delete",
+      doing: mutation.options.mutationKey![1] as "delete",
     }),
   });
   return busy.find((b) => b.path === worktree.path)?.doing ?? null;
@@ -506,13 +545,12 @@ export function usePushing(worktree: Worktree) {
 }
 
 /**
- * Deletes a worktree's folder (keeping its branch) and selects the repository's main worktree.
+ * Deletes a worktree's folder, keeping its branch.
  * Asks first, unless the branch is merged (checked again first) and nothing uncommitted would be lost.
  * Checking and deleting show as busy in the worktree's row; the question in between doesn't.
  */
 export function useDeleteWorktree() {
   const client = useQueryClient();
-  const selectWorktree = useStore((s) => s.selectWorktree);
   const check = useMutation({
     mutationKey: ["worktree", "delete"],
     mutationFn: ({ worktree, base, merged }: { worktree: Worktree; base: string | null; merged: boolean }) =>
@@ -522,10 +560,7 @@ export function useDeleteWorktree() {
     mutationKey: ["worktree", "delete"],
     mutationFn: ({ worktree }: { worktree: Worktree }) => api.removeWorktree(worktree.repoId, worktree.path, worktree.dirty),
     // Still busy until the row is gone.
-    onSuccess: async (_, { worktree }) => {
-      selectWorktree(worktree.repoId);
-      await client.invalidateQueries({ queryKey: keys.repos });
-    },
+    onSuccess: () => client.invalidateQueries({ queryKey: keys.repos }),
     onError: (error) => showError("Couldn't delete the worktree", String(error)),
   });
   return {
@@ -536,57 +571,6 @@ export function useDeleteWorktree() {
       remove.mutate({ worktree });
     },
   };
-}
-
-/**
- * A repository's remote branches: what's known locally right away, then again once `git fetch`
- * is done. `fetch.error` is set when fetching failed (e.g. offline); the list still shows.
- */
-export function useRemoteBranches(repoId: string) {
-  const client = useQueryClient();
-  const branches = useQuery({ queryKey: keys.branches(repoId), queryFn: () => api.remoteBranches(repoId) });
-  const fetch = useQuery({
-    queryKey: keys.fetch(repoId),
-    queryFn: async () => {
-      await api.fetchRemotes(repoId);
-      await client.invalidateQueries({ queryKey: keys.branches(repoId) });
-      return true;
-    },
-    // Opening the picker again within a minute doesn't fetch again.
-    staleTime: 60_000,
-    retry: false,
-    refetchOnWindowFocus: false,
-  });
-  return { branches, fetch };
-}
-
-/** Checks out a branch in a new worktree and selects it. */
-export function useAddWorktree(repoId: string) {
-  const client = useQueryClient();
-  const selectWorktree = useStore((s) => s.selectWorktree);
-  return useMutation({
-    mutationFn: (branch: RemoteBranch) => api.addWorktree(repoId, branch),
-    onSuccess: async (path) => {
-      await client.invalidateQueries({ queryKey: keys.repos });
-      selectWorktree(path);
-    },
-  });
-}
-
-/** Moves repositories in the sidebar; the new order shows immediately and is saved in the background. */
-export function useReorderRepos() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: api.reorderRepos,
-    onMutate: (ids) => {
-      client.setQueryData<Repo[]>(keys.repos, (repos) => {
-        if (!repos) return repos;
-        const byId = new Map(repos.map((r) => [r.id, r]));
-        return [...ids.flatMap((id) => byId.get(id) ?? []), ...repos.filter((r) => !ids.includes(r.id))];
-      });
-    },
-    onError: () => client.invalidateQueries({ queryKey: keys.repos }),
-  });
 }
 
 /**
@@ -609,7 +593,9 @@ export function useLiveGitData() {
       client.invalidateQueries({ queryKey: ["threads"] });
     });
     // A `piccolo` command run by a session also records that it works on the worktree.
+    // So does `piccolo pr create`.
     const offComments = onCommentsChanged(() => {
+      client.invalidateQueries({ queryKey: keys.localPulls });
       client.invalidateQueries({ queryKey: ["threads"] });
       client.invalidateQueries({ queryKey: ["sessions"] });
     });

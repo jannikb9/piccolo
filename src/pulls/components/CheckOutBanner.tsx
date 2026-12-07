@@ -20,7 +20,7 @@ export function CheckOutBanner({ url, repo, added }: { url: string; repo: string
       </div>
       <button
         type="button"
-        onClick={() => openPullInWorktree(url, { showWorktree: false })}
+        onClick={() => openPullInWorktree(url)}
         className="h-7 shrink-0 rounded-md bg-primary px-3 text-[12px] font-medium text-white hover:bg-primary/90"
       >
         Check out

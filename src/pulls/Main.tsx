@@ -1,18 +1,17 @@
-import { useCallback, useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { PullsProvider } from ".";
-import { useStore as useAppStore } from "../store";
-import type { Repo, Worktree } from "../types";
+import { localIdOf, localKey, useLocalItems } from "../components/LocalPulls";
+import { LocalPullView } from "../components/LocalPullView";
 import { MediaViewer } from "./components/MediaViewer";
 import { PullView } from "./components/PullView";
 import { useVisiblePulls } from "./components/Sidebar";
 import { openLink } from "./lib/api";
-import { FollowContext } from "./lib/follow";
-import { usePullDetail, usePullLists } from "./lib/queries";
+import { usePullLists } from "./lib/queries";
 import { cn } from "./lib/utils";
 import { pullKey, useStore } from "./store";
 
 /**
- * The pull request picked in the sidebar, or the first one listed. `leading` goes first in its
+ * The pull request picked in the sidebar, local or on GitHub, or the first one listed. `leading` goes first in its
  * header: with the sidebar hidden, the button to show it again.
  */
 export default function PullsMain({ leading }: { leading?: ReactNode }) {
@@ -24,56 +23,26 @@ export default function PullsMain({ leading }: { leading?: ReactNode }) {
   );
 }
 
-/**
- * The pull request of the worktree picked on the Worktrees tab, opened on Files changed: its
- * review. A pull request linked from it shows on the Pull requests tab, which goes back to this one.
- * When GitHub can't give the pull request (offline, or gh signed out), `fallback` shows instead:
- * the review alone.
- */
-export function WorktreePull(props: WorktreePullProps) {
-  return (
-    <PullsProvider>
-      <WorktreePullView {...props} />
-      <MediaViewer />
-    </PullsProvider>
-  );
-}
-
-type WorktreePullProps = { repo: string; number: number; checkedOut: { repo: Repo; worktree: Worktree }; leading?: ReactNode; fallback: ReactNode };
-
-function WorktreePullView({ repo, number, checkedOut, leading, fallback }: WorktreePullProps) {
-  const lists = usePullLists();
-  const detail = usePullDetail(repo, number);
-  const setSidebarTab = useAppStore((s) => s.setSidebarTab);
-  const follow = useCallback(
-    (key: string) => {
-      useStore.setState({ selected: key, previous: pullKey({ repo, number }) });
-      setSidebarTab("pulls");
-    },
-    [repo, number, setSidebarTab],
-  );
-  if (detail.isError && !detail.data) return fallback;
-  return (
-    <FollowContext.Provider value={follow}>
-      <PullView repo={repo} number={number} viewer={lists.data?.viewer ?? ""} leading={leading} initialTab="files" back={false} checkedOut={checkedOut} />
-    </FollowContext.Provider>
-  );
-}
-
 function Main({ leading }: { leading?: ReactNode }) {
   const lists = usePullLists();
   const selected = useStore((s) => s.selected);
   const select = useStore((s) => s.select);
   const filter = useStore((s) => s.filter);
   const visible = useVisiblePulls(lists.data, filter);
+  const local = useLocalItems(filter);
+  // In the sidebar's order: local ones first.
+  const keys = [...local.items.map((i) => localKey(i.local.id)), ...visible.map(pullKey)];
 
   // Nothing chosen yet: the first pull request.
+  const first = local.loading ? undefined : keys[0];
   useEffect(() => {
-    if (!selected && visible[0]) select(pullKey(visible[0]));
-  }, [selected, visible, select]);
+    if (!selected && first) select(first);
+  }, [selected, first, select]);
 
-  useKeyboard(visible.map(pullKey), selected, select);
+  useKeyboard(keys, selected, select);
 
+  const localId = localIdOf(selected);
+  if (localId !== null) return <LocalPullView key={selected} id={localId} leading={leading} />;
   const match = selected ? /^(.+)#(\d+)$/.exec(selected) : null;
   return match ? (
     <PullView key={selected} repo={match[1]} number={Number(match[2])} viewer={lists.data?.viewer ?? ""} leading={leading} />
@@ -99,7 +68,7 @@ function useKeyboard(keys: string[], selected: string | null, select: (key: stri
         const i = selected ? keys.indexOf(selected) : -1;
         const next = keys[Math.min(keys.length - 1, Math.max(0, i + step))];
         select(next);
-      } else if (e.key === "o" && selected) {
+      } else if (e.key === "o" && selected && localIdOf(selected) === null) {
         const [repo, number] = selected.split("#");
         openLink(`https://github.com/${repo}/pull/${number}`);
       }

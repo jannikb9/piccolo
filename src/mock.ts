@@ -15,9 +15,9 @@ import type {
   FileVersions,
   GeneralThread,
   LineRange,
+  LocalPull,
   OpenedPull,
   PullRequest,
-  RemoteBranch,
   Repo,
   ReviewRequest,
   SessionActivity,
@@ -46,7 +46,6 @@ const worktree = (
   path: `${repoId}/${name}`,
   name,
   branch,
-  title: null as string | null,
   autoTitle: autoTitle(branch),
   head: "a41c9e2",
   isMain: fields.isMain ?? false,
@@ -79,6 +78,57 @@ export const mockRepos: Repo[] = [
     worktrees: [worktree("~/projects/infra", "infra", "main", { dirty: true, minutes: 9, isMain: true })],
   },
 ];
+
+/** Local pull requests agents opened. The session refresh also has a pull request on GitHub. */
+const localPulls: LocalPull[] = [
+  {
+    id: 3,
+    repo: "~/projects/spoke-app",
+    branch: "agent/refactor-billing-webhooks",
+    title: "Refactor billing webhooks into typed events",
+    body: "Stripe's webhook handler had grown into one `switch` over untyped payloads.\n\n- Each event gets a type and a handler in `webhooks/events.ts`\n- `stripe.ts` only verifies signatures now\n- The generated schema is regenerated, no hand edits",
+    authorName: "codex",
+    closed: false,
+    createdAt: minutesAgo(50),
+    updatedAt: minutesAgo(38),
+  },
+  {
+    id: 2,
+    repo: "~/projects/spoke-app",
+    branch: "agent/migrate-logger",
+    title: "Migrate to the structured logger",
+    body: "Replaces `console.log` calls with `logger.info` and friends across `src/modules`, with a codemod. No behaviour changes.",
+    authorName: "claude",
+    closed: false,
+    createdAt: minutesAgo(60 * 4),
+    updatedAt: minutesAgo(60 * 3),
+  },
+  {
+    id: 1,
+    repo: "~/projects/spoke-app",
+    branch: "feat/auth-session-refresh",
+    title: "Refresh sessions before they expire",
+    body: "Moves token refresh into the auth middleware.",
+    authorName: "claude",
+    closed: false,
+    createdAt: minutesAgo(60 * 30),
+    updatedAt: minutesAgo(60 * 30),
+  },
+];
+
+export const mockLocalPulls = () => delay(structuredClone(localPulls));
+
+function changeLocalPull(id: number, change: Partial<LocalPull>): Promise<LocalPull> {
+  const pull = localPulls.find((p) => p.id === id);
+  if (!pull) return Promise.reject(`No local pull request ${id}`);
+  Object.assign(pull, change, { updatedAt: Date.now() });
+  return delay(structuredClone(pull));
+}
+
+export const mockEditLocalPull = (id: number, title: string | null, body: string | null) =>
+  changeLocalPull(id, { ...(title !== null && { title: title.trim() }), ...(body !== null && { body: body.trim() }) });
+
+export const mockSetLocalPullClosed = (id: number, closed: boolean) => changeLocalPull(id, { closed });
 
 /** `patch` replaces the synthetic one, for files with real contents (see src/demo). */
 export type MockFile = ChangedFile & { committed: boolean; patch?: string };
@@ -126,11 +176,9 @@ const merged = new Set(["~/projects/spoke-app/nav"]);
 
 // Every mock worktree is at a41c9e2.
 const tip = "a41c9e2f0d3b7c6e5a4b3c2d1e0f9a8b7c6d5e4f";
-/** Branches' pull requests on GitHub. The logger migration is stacked on the billing webhooks. */
+/** Branches' pull requests on GitHub; the billing webhooks and the logger migration are only local. */
 const pullRequests: Record<string, PullRequest> = {
   "feat/auth-session-refresh": { number: 412, state: "open", url: "https://github.com/spoke/spoke-app/pull/412", draft: false, approved: true, base: null, tip },
-  "agent/refactor-billing-webhooks": { number: 405, state: "open", url: "https://github.com/spoke/spoke-app/pull/405", draft: true, approved: false, base: null, tip },
-  "agent/migrate-logger": { number: 398, state: "open", url: "https://github.com/spoke/spoke-app/pull/398", draft: false, approved: false, base: "origin/agent/refactor-billing-webhooks", tip },
   "fix/nav-overflow": { number: 377, state: "merged", url: "https://github.com/spoke/spoke-app/pull/377", draft: false, approved: true, base: null, tip },
 };
 
@@ -636,6 +684,7 @@ const seen: Record<string, Record<number, number>> = { "mock-1": { 1: minutesAgo
  */
 export const mockState = {
   repos: mockRepos,
+  localPulls,
   files,
   merged,
   pullRequests,
@@ -733,7 +782,8 @@ const shellQuote = (value: string) => (/^[~\w/.+:@-]+$/.test(value) ? value : `'
 function mockPrompt(worktreePath: string, request: ReviewRequest): string {
   const wt = mockState.repos.flatMap((r) => r.worktrees).find((w) => w.path === worktreePath);
   const branch = wt?.branch ?? worktreePath.split("/").pop()!;
-  const title = wt?.title ?? wt?.autoTitle ?? branch;
+  const local = localPulls.find((p) => !p.closed && p.branch === wt?.branch && wt?.path.startsWith(p.repo));
+  const title = local?.title ?? wt?.autoTitle ?? branch;
   const again = mockRequests.some((r) => r.id !== request.id && r.kind === "review" && r.agent === request.agent && r.finishedAt !== null);
   const n = request.threads.length;
   const task =
@@ -920,35 +970,7 @@ export function mockDeleteComment(messageId: number): Promise<void> {
   return delay(undefined);
 }
 
-export function mockReorderRepos(ids: string[]): Promise<void> {
-  mockRepos.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
-  return Promise.resolve();
-}
-
-const mockBranches = [
-  ["manage-drivers-row-click-targets", "Priya Raman", "Make the whole row clickable in Manage drivers", 25],
-  ["feat/auth-session-refresh", "Jannik Bertram", "Refresh sessions before they expire", 60 * 2],
-  ["fix/route-eta-rounding", "Sam Okafor", "Round ETAs to the nearest minute", 60 * 7],
-  ["agent/refactor-billing-webhooks", "Claude", "Split webhook handlers by event type", 60 * 20],
-  ["fix/nav-overflow", "Jannik Bertram", "Stop the nav from overflowing on small screens", 60 * 30],
-  ["chore/bump-vite", "renovate[bot]", "Update dependency vite to v7.2.1", 60 * 50],
-  ["feat/stop-photos", "Lena Fischer", "Attach photos to stops", 60 * 24 * 4],
-  ["spike/offline-mode", "Sam Okafor", "Cache the route for offline use", 60 * 24 * 40],
-] as const;
-
-export function mockRemoteBranches(): Promise<RemoteBranch[]> {
-  return delay(
-    mockBranches.map(([name, author, subject, minutes]) => ({
-      name,
-      remoteRef: `origin/${name}`,
-      author,
-      subject,
-      updatedAt: minutesAgo(minutes),
-    })),
-  );
-}
-
-export function mockAddWorktree(repoId: string, branch: string): Promise<string> {
+function mockAddWorktree(repoId: string, branch: string): Promise<string> {
   const repo = mockRepos.find((r) => r.id === repoId)!;
   const existing = repo.worktrees.find((w) => w.branch === branch);
   if (existing) return delay(existing.path);
@@ -987,18 +1009,6 @@ export function mockPushWorktree(path: string): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 1500));
 }
 
-export function mockSwitchToDefault(path: string): Promise<string> {
-  for (const repo of mockRepos) {
-    const wt = repo.worktrees.find((w) => w.path === path);
-    if (!wt) continue;
-    if (wt.dirty) return Promise.reject("Commit or stash the uncommitted changes first.");
-    wt.branch = repo.defaultBranch!.replace(/^origin\//, "");
-    wt.autoTitle = autoTitle(wt.branch);
-    wt.unpushed = 0;
-  }
-  return new Promise((resolve) => setTimeout(() => resolve("main"), 1500));
-}
-
 export function mockRemoveWorktree(path: string): Promise<void> {
   return new Promise((resolve) =>
     setTimeout(() => {
@@ -1006,14 +1016,6 @@ export function mockRemoveWorktree(path: string): Promise<void> {
       resolve();
     }, 1500),
   );
-}
-
-export function mockRenameWorktree(path: string, title: string): Promise<void> {
-  const name = title.trim().split(/\s+/).join(" ");
-  for (const wt of mockRepos.flatMap((r) => r.worktrees)) {
-    if (wt.path === path) wt.title = name && name !== wt.autoTitle ? name : null;
-  }
-  return delay(undefined);
 }
 
 /**
@@ -1027,8 +1029,8 @@ export function mockCheckUpdate(): Promise<AvailableUpdate | null> {
 }
 
 /**
- * Installed, unless `localStorage["mock-worktrunk"]` is "missing" (which shows the install offer)
- * or "no-brew" (the offer, without Homebrew to install with).
+ * Installed, unless `localStorage["mock-worktrunk"]` is "missing" (Settings offers to install it)
+ * or "no-brew" (missing, without Homebrew to install with).
  */
 let mockWorktrunk = !["missing", "no-brew"].includes(localStorage.getItem("mock-worktrunk") ?? "");
 const mockHomebrew = localStorage.getItem("mock-worktrunk") !== "no-brew";

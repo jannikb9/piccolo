@@ -1,0 +1,197 @@
+//! Local pull requests: a branch an agent asked to have reviewed, with a title and a description,
+//! before anything goes to GitHub. An agent opens one with `piccolo pr create` in the branch's
+//! worktree; Piccolo lists it with the GitHub pull requests. One per branch of a repository.
+//!
+//! The repositories of local pull requests are also the ones Piccolo looks in for worktrees,
+//! besides those added by hand (repos.rs): opening one is how a repository becomes known.
+
+use crate::comments::{blocking, now_ms as now, sql, Store, Target};
+use crate::git::Result;
+use rusqlite::{params, OptionalExtension, Row};
+use serde::Serialize;
+
+pub(crate) const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS local_pulls (
+        id INTEGER PRIMARY KEY,
+        repo TEXT NOT NULL,
+        branch TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL DEFAULT '',
+        author_name TEXT,
+        closed INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        UNIQUE (repo, branch)
+    );";
+
+const COLUMNS: &str = "id, repo, branch, title, body, author_name, closed, created_at, updated_at";
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalPull {
+    pub id: i64,
+    /// The repository's main worktree, as the app identifies repositories.
+    pub repo: String,
+    pub branch: String,
+    pub title: String,
+    /// Markdown.
+    pub body: String,
+    /// The agent that opened it, by the name it gave.
+    pub author_name: Option<String>,
+    pub closed: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+impl LocalPull {
+    fn from_row(r: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get(0)?,
+            repo: r.get(1)?,
+            branch: r.get(2)?,
+            title: r.get(3)?,
+            body: r.get(4)?,
+            author_name: r.get(5)?,
+            closed: r.get(6)?,
+            created_at: r.get(7)?,
+            updated_at: r.get(8)?,
+        })
+    }
+}
+
+/// A title on one line, without the spaces around it.
+fn one_line(title: &str) -> String {
+    title.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The branch a local pull request can be opened for: not a detached HEAD.
+fn branch_of(target: &Target) -> Result<&str> {
+    target.branch.as_deref().ok_or_else(|| "The worktree has no branch checked out (detached HEAD), so it can't have a pull request.".to_string())
+}
+
+impl Store {
+    /// Every local pull request, newest first.
+    pub fn local_pulls(&self) -> Result<Vec<LocalPull>> {
+        let mut stmt = sql(self.conn.prepare(&format!("SELECT {COLUMNS} FROM local_pulls ORDER BY created_at DESC")))?;
+        let rows = sql(stmt.query_map([], LocalPull::from_row))?;
+        sql(rows.collect())
+    }
+
+    /// The local pull request of `target`'s branch, if it has one.
+    pub fn local_pull(&self, target: &Target) -> Result<Option<LocalPull>> {
+        let Some(branch) = target.branch.as_deref() else { return Ok(None) };
+        sql(self
+            .conn
+            .query_row(&format!("SELECT {COLUMNS} FROM local_pulls WHERE repo = ?1 AND branch = ?2"), params![target.repo, branch], LocalPull::from_row)
+            .optional())
+    }
+
+    fn local_pull_by_id(&self, id: i64) -> Result<LocalPull> {
+        sql(self.conn.query_row(&format!("SELECT {COLUMNS} FROM local_pulls WHERE id = ?1"), [id], LocalPull::from_row))
+    }
+
+    /// Opens a pull request for `target`'s branch. A closed one is opened again with the new text;
+    /// an open one is left as it is (an error says so).
+    pub fn create_local_pull(&self, target: &Target, title: &str, body: &str, author_name: Option<&str>) -> Result<LocalPull> {
+        let branch = branch_of(target)?;
+        let title = one_line(title);
+        if title.is_empty() {
+            return Err("A pull request needs a title.".into());
+        }
+        if let Some(existing) = self.local_pull(target)? {
+            if !existing.closed {
+                return Err(format!("{branch} already has a pull request: \"{}\". Change it with `piccolo pr edit`.", existing.title));
+            }
+            sql(self.conn.execute(
+                "UPDATE local_pulls SET title = ?2, body = ?3, author_name = ?4, closed = 0, updated_at = ?5 WHERE id = ?1",
+                params![existing.id, title, body.trim(), author_name, now()],
+            ))?;
+            return self.local_pull_by_id(existing.id);
+        }
+        let at = now();
+        sql(self.conn.execute(
+            "INSERT INTO local_pulls (repo, branch, title, body, author_name, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![target.repo, branch, title, body.trim(), author_name, at],
+        ))?;
+        self.local_pull_by_id(self.conn.last_insert_rowid())
+    }
+
+    /// Changes the title and/or the description; `None` keeps it.
+    pub fn edit_local_pull(&self, id: i64, title: Option<&str>, body: Option<&str>) -> Result<LocalPull> {
+        let current = self.local_pull_by_id(id)?;
+        let title = title.map(one_line).unwrap_or(current.title);
+        if title.is_empty() {
+            return Err("A pull request needs a title.".into());
+        }
+        let body = body.map_or(current.body, |b| b.trim().to_string());
+        sql(self.conn.execute("UPDATE local_pulls SET title = ?2, body = ?3, updated_at = ?4 WHERE id = ?1", params![id, title, body, now()]))?;
+        self.local_pull_by_id(id)
+    }
+
+    pub fn set_local_pull_closed(&self, id: i64, closed: bool) -> Result<LocalPull> {
+        sql(self.conn.execute("UPDATE local_pulls SET closed = ?2, updated_at = ?3 WHERE id = ?1", params![id, closed, now()]))?;
+        self.local_pull_by_id(id)
+    }
+
+    /// The repositories that have local pull requests, in the order their first one was opened.
+    pub fn local_pull_repos(&self) -> Result<Vec<String>> {
+        let mut stmt = sql(self.conn.prepare("SELECT repo FROM local_pulls GROUP BY repo ORDER BY MIN(created_at)"))?;
+        let rows = sql(stmt.query_map([], |r| r.get(0)))?;
+        sql(rows.collect())
+    }
+}
+
+#[tauri::command]
+pub async fn list_local_pulls() -> Result<Vec<LocalPull>> {
+    blocking(|| Store::open()?.local_pulls()).await
+}
+
+#[tauri::command]
+pub async fn edit_local_pull(id: i64, title: Option<String>, body: Option<String>) -> Result<LocalPull> {
+    blocking(move || Store::open()?.edit_local_pull(id, title.as_deref(), body.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn set_local_pull_closed(id: i64, closed: bool) -> Result<LocalPull> {
+    blocking(move || Store::open()?.set_local_pull_closed(id, closed)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::comments::tests::fixture;
+
+    fn target(repo: &str, branch: Option<&str>) -> Target {
+        Target { repo: repo.into(), branch: branch.map(str::to_string), worktree: format!("{repo}.wt") }
+    }
+
+    #[test]
+    fn opens_one_pull_request_per_branch() {
+        let (root, _, store) = fixture("local-pulls");
+        let feat = target("/src/app", Some("feat/x"));
+
+        let pull = store.create_local_pull(&feat, "  Add   search ", "\nWhat it does\n", Some("codex")).unwrap();
+        assert_eq!((pull.title.as_str(), pull.body.as_str(), pull.author_name.as_deref(), pull.closed), ("Add search", "What it does", Some("codex"), false));
+        assert_eq!(store.local_pull(&feat).unwrap(), Some(pull.clone()));
+
+        // A second one for the branch is refused while the first is open.
+        assert!(store.create_local_pull(&feat, "Again", "", None).unwrap_err().contains("already has a pull request"));
+        assert!(store.create_local_pull(&target("/src/app", None), "Detached", "", None).is_err());
+        assert!(store.create_local_pull(&target("/src/app", Some("feat/y")), "  ", "", None).is_err());
+
+        let edited = store.edit_local_pull(pull.id, None, Some("New text")).unwrap();
+        assert_eq!((edited.title.as_str(), edited.body.as_str()), ("Add search", "New text"));
+        assert!(store.edit_local_pull(pull.id, Some(" "), None).is_err());
+
+        // Closed, it can be opened again, with new text.
+        assert!(store.set_local_pull_closed(pull.id, true).unwrap().closed);
+        let reopened = store.create_local_pull(&feat, "Search", "", None).unwrap();
+        assert_eq!((reopened.id, reopened.title.as_str(), reopened.closed), (pull.id, "Search", false));
+
+        store.create_local_pull(&target("/src/lib", Some("fix")), "Fix", "", None).unwrap();
+        assert_eq!(store.local_pull_repos().unwrap(), ["/src/app", "/src/lib"]);
+        assert_eq!(store.local_pulls().unwrap().len(), 2);
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

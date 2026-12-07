@@ -131,12 +131,12 @@ fn find_repo_of(paths: &[String], slug: &str) -> Option<(String, String)> {
     })
 }
 
-/// The path of the added repository whose remote is GitHub's repository `slug` ("owner/name"), so
+/// The path of the known repository (see `repos::known_paths`) whose remote is GitHub's repository `slug` ("owner/name"), so
 /// a pull request listed from GitHub can be shown in the worktree with its branch.
 #[tauri::command]
 pub async fn github_repo_path(repos: State<'_, Repos>, slug: String) -> Result<Option<String>> {
-    let paths = repos.paths();
-    blocking(move || Ok(find_repo_of(&paths, &slug).map(|(path, _)| path))).await
+    let added = repos.paths();
+    blocking(move || Ok(find_repo_of(&crate::repos::known_paths(&added), &slug).map(|(path, _)| path))).await
 }
 
 /// Links that arrived and the UI hasn't taken yet.
@@ -198,19 +198,19 @@ struct Head {
 }
 
 /// Checks out the pull request at `url` (`https://github.com/<owner>/<repo>/pull/<number>`) in a
-/// worktree of the added repository it belongs to, or finds the worktree that has it already.
+/// worktree of the known repository it belongs to, or finds the worktree that has it already.
 ///
-/// A branch of the repository itself is fetched from its remote and checked out like the branch
-/// picker does (see [`git::add_worktree`]): pushing from it updates the pull request. A pull
-/// request from a fork is fetched from GitHub's `refs/pull/<number>/head` into a local branch
-/// `pr/<number>` without an upstream, so a push can't land on a branch nobody meant. As in the
-/// branch picker, no worktrunk hooks run on a branch new to this clone.
+/// A branch of the repository itself is fetched from its remote and checked out (see
+/// [`git::add_worktree`]): pushing from it updates the pull request. A pull request from a fork
+/// is fetched from GitHub's `refs/pull/<number>/head` into a local branch `pr/<number>` without
+/// an upstream, so a push can't land on a branch nobody meant. No worktrunk hooks run on a branch
+/// new to this clone.
 #[tauri::command]
 pub async fn open_pull(repos: State<'_, Repos>, url: String) -> Result<OpenedPull> {
     let link = parse_pull_url(&url).ok_or_else(|| format!("Not a GitHub pull request: {url}"))?;
-    let paths = repos.paths();
+    let added = repos.paths();
     blocking(move || {
-        let Some((repo, remote)) = find_repo(&paths, &link) else {
+        let Some((repo, remote)) = find_repo(&crate::repos::known_paths(&added), &link) else {
             return Ok(OpenedPull::MissingRepo { repo: link.slug() });
         };
         let out = pulls::gh(

@@ -1,7 +1,7 @@
 //! The user's list of repositories and the Tauri commands the UI uses to read them.
 
 use crate::comments::{self, Store, Target};
-use crate::git::{self, ChangedFile, Commit, DiffOptions, DiffPatch, RemoteBranch, Result, Scope};
+use crate::git::{self, ChangedFile, Commit, DiffOptions, DiffPatch, Result, Scope};
 use crate::titles::auto_title;
 use crate::watch::Watchers;
 use serde::Serialize;
@@ -23,6 +23,18 @@ pub fn saved_paths() -> Vec<String> {
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
         .and_then(|settings| serde_json::from_value(settings.get(STORE_KEY)?.clone()).ok())
         .unwrap_or_default()
+}
+
+/// The repositories Piccolo looks in for worktrees: the ones added by hand (`added`), then those
+/// of local pull requests (local_pulls.rs), which agents open with the `piccolo` command.
+pub fn known_paths(added: &[String]) -> Vec<String> {
+    let mut paths = added.to_vec();
+    for repo in Store::open().and_then(|s| s.local_pull_repos()).unwrap_or_default() {
+        if !paths.contains(&repo) {
+            paths.push(repo);
+        }
+    }
+    paths
 }
 
 /// Root paths of the main worktree of each added repository, in the order they were added.
@@ -74,9 +86,7 @@ pub struct WorktreeInfo {
     path: String,
     name: String,
     branch: Option<String>,
-    /// The name the user gave the work on it, if any.
-    title: Option<String>,
-    /// Its name made from the branch, shown unless the user gave it one.
+    /// Its name made from the branch, shown when it has no local pull request.
     auto_title: String,
     head: String,
     is_main: bool,
@@ -119,7 +129,6 @@ fn load_repo(path: &str) -> RepoInfo {
         .enumerate()
         .filter(|(_, e)| !e.bare && !e.prunable)
         .collect();
-    let store = Store::open().ok();
     // `git status` is the slow part; run it for all worktrees at once.
     repo.worktrees = thread::scope(|s| {
         let handles: Vec<_> = usable
@@ -138,7 +147,6 @@ fn load_repo(path: &str) -> RepoInfo {
                     path: e.path.clone(),
                     name: folder_name(&e.path),
                     branch: e.branch.clone(),
-                    title: store.as_ref().and_then(|s| s.custom_title(&target).ok().flatten()),
                     auto_title: auto_title(&target),
                     head: e.head.chars().take(7).collect(),
                     is_main: *index == 0,
@@ -156,9 +164,15 @@ pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + 
     tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
 }
 
+/// The added repositories and those of local pull requests (see [`known_paths`]); one first seen
+/// here is watched from now on.
 #[tauri::command]
-pub async fn list_repos(repos: State<'_, Repos>) -> Result<Vec<RepoInfo>> {
-    let paths = repos.paths();
+pub async fn list_repos(app: AppHandle, repos: State<'_, Repos>, watchers: State<'_, Watchers>) -> Result<Vec<RepoInfo>> {
+    let added = repos.paths();
+    let paths = blocking(move || Ok(known_paths(&added))).await?;
+    for path in &paths {
+        watchers.watch_new(&app, path);
+    }
     blocking(move || {
         Ok(thread::scope(|s| {
             let handles: Vec<_> = paths.iter().map(|p| s.spawn(|| load_repo(p))).collect();
@@ -188,29 +202,6 @@ pub async fn add_repo(
         watchers.watch(&app, &root);
     }
     Ok(root)
-}
-
-#[tauri::command]
-pub fn remove_repo(app: AppHandle, repos: State<'_, Repos>, watchers: State<'_, Watchers>, id: String) -> Result<()> {
-    watchers.unwatch(&id);
-    repos.update(&app, |paths| paths.retain(|p| *p != id))
-}
-
-/// `paths` in the order of `ids`; unknown ids are ignored and paths missing from `ids` go last.
-fn reordered(paths: &[String], ids: Vec<String>) -> Vec<String> {
-    let mut ordered: Vec<String> = Vec::with_capacity(paths.len());
-    for id in ids.into_iter().chain(paths.iter().cloned()) {
-        if paths.contains(&id) && !ordered.contains(&id) {
-            ordered.push(id);
-        }
-    }
-    ordered
-}
-
-/// Saves the sidebar order of repositories.
-#[tauri::command]
-pub fn reorder_repos(app: AppHandle, repos: State<'_, Repos>, ids: Vec<String>) -> Result<()> {
-    repos.update(&app, |paths| *paths = reordered(paths, ids))
 }
 
 /// Whether the worktree's commits are in the base branch, so it can go.
@@ -251,33 +242,10 @@ pub async fn commits(path: String, base: Option<String>) -> Result<Vec<Commit>> 
     blocking(move || git::commits(Path::new(&path), base.as_deref())).await
 }
 
-/// Remote branches as of the last fetch, most recently committed first.
-#[tauri::command]
-pub async fn remote_branches(repo: String) -> Result<Vec<RemoteBranch>> {
-    blocking(move || git::remote_branches(Path::new(&repo))).await
-}
-
-#[tauri::command]
-pub async fn fetch_remotes(repo: String) -> Result<()> {
-    blocking(move || git::fetch(Path::new(&repo))).await
-}
-
 /// Pushes the worktree's branch, see [`git::push`].
 #[tauri::command]
 pub async fn push_worktree(path: String) -> Result<()> {
     blocking(move || git::push(Path::new(&path))).await
-}
-
-/// Checks out the default branch in the worktree, see [`git::switch_to_default`]; resolves to its name.
-#[tauri::command]
-pub async fn switch_to_default(path: String) -> Result<String> {
-    blocking(move || git::switch_to_default(Path::new(&path))).await
-}
-
-/// Checks out a branch in a new worktree; resolves to the worktree's path, which is its id.
-#[tauri::command]
-pub async fn add_worktree(repo: String, branch: String, remote_ref: String) -> Result<String> {
-    blocking(move || git::add_worktree(Path::new(&repo), &branch, &remote_ref)).await
 }
 
 #[tauri::command]
@@ -309,16 +277,4 @@ pub async fn file_versions(
         })
     })
     .await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reorders_known_paths_and_keeps_the_rest() {
-        let paths: Vec<String> = ["/a", "/b", "/c"].map(String::from).to_vec();
-        let ids = ["/c", "/x", "/a", "/c"].map(String::from).to_vec();
-        assert_eq!(reordered(&paths, ids), ["/c", "/a", "/b"]);
-    }
 }

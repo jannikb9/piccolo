@@ -29,6 +29,7 @@ Using GitHub for code reviews is inefficient and costly. Each push to the pull r
 Piccolo aims to provide a smoother workflow, allowing you to collaborate with your agents and review code efficiently before it's pushed to a pull request. You keep an overview of your worktrees and request changes from different agents, all without switching between apps, browser tabs, or terminal tabs.
 
 ## Features
+- Everything is a pull request: agents open local ones for their branches, reviewed like GitHub's
 - Advanced local review features (e.g. hide import statements, see function definitions, etc.)
 - See all agent sessions working on a worktree
 - Request changes and reviews from connected agents **with one click**
@@ -37,8 +38,14 @@ Piccolo aims to provide a smoother workflow, allowing you to collaborate with yo
 
 ## Getting started
 
-1. Add a repository.
-2. Select a branch or worktree with code changes.
+1. Tell your agents to open a local pull request when their work is ready for review, e.g. in your `AGENTS.md` or `CLAUDE.md`:
+
+   ```
+   When your changes are ready for review, open a pull request in Piccolo:
+   piccolo pr create --title "<title>" "<what changed and why, in Markdown>"
+   ```
+
+2. Select the pull request in Piccolo's sidebar.
 3. Review the code as you would in a pull request review. Add general comments or target specific lines of code.
 4. **Recommended (but optional):** Ask another independent agent for a review. Its comments appear next to yours.
 5. Request the changes from your implementation agent. It addresses the comments. Push when you're happy, or go back to step 3 and iterate further.
@@ -66,21 +73,14 @@ Piccolo aims to provide a smoother workflow, allowing you to collaborate with yo
 
 **Via copy prompt:** Piccolo copies a prompt to paste into a session. The agent reads and answers comments with the `piccolo` command, so any agent that can run shell commands works, including ones not listed here.
 
-### Agents that create worktrees
-
-An agent running outside a worktree (say, in the folder above your repositories) shows up in Piccolo's sessions list once it has run any `piccolo` command on that worktree. To connect it as soon as it creates one with [Worktrunk](https://worktrunk.dev), add a hook to `~/.config/worktrunk/config.toml`:
-
-```toml
-post-switch = "piccolo -C '{{ worktree_path }}' connect"
-```
-
-`piccolo connect` does nothing except tell Piccolo which session works on the worktree, and does nothing when run outside an agent session.
+An agent running outside a worktree (say, in the folder above your repositories) shows up with the worktree's sessions once it has run a `piccolo` command on it, such as `piccolo -C <worktree> pr create`.
 
 ## Pull requests
 
-The sidebar has two tabs: **Worktrees**, the worktrees of the repositories you added, and **Pull requests**, the open pull requests on GitHub that matter to you:
+Everything in Piccolo is a pull request. The sidebar lists:
 
-- **Your pull requests**: the ones you opened.
+- **Local**: pull requests agents opened on this computer with `piccolo pr create`, for branches checked out in a worktree. They never go to GitHub. Once the branch has a pull request on GitHub, that one is listed instead (under Added, unless another list has it).
+- **Your pull requests**: the ones you opened on GitHub.
 - **Review requested**: asking for your review by name (not through a team).
 - **Involved**: assigned to you, or ones you commented on or reviewed.
 - **Prototypes**: any of the above labelled `prototype`.
@@ -88,12 +88,18 @@ The sidebar has two tabs: **Worktrees**, the worktrees of the repositories you a
 
 A pull request has two tabs:
 
-- **Conversation** is GitHub's: whether it can merge, CI and failed tests, previews, reviews and comments. What you do here (comment, reply, resolve, react, merge, update the branch, rerun jobs) happens on GitHub.
+- **Conversation** is a local pull request's description, which you can edit, or GitHub's: whether it can merge, CI and failed tests, previews, reviews and comments. What you do here (comment, reply, resolve, react, merge, update the branch, rerun jobs) happens on GitHub.
 - **Files changed** is Piccolo's review of the branch's worktree. Comments there stay on your computer, for you and your agents, and never go to GitHub. A pull request that isn't checked out shows its diff to read, with a button to check it out: Piccolo fetches the branch and creates its worktree.
 
-On the Worktrees tab, a worktree whose branch has a pull request opens it on Files changed.
+A local pull request opens on Files changed. An agent changes it with `piccolo pr edit`, and `piccolo pr close` closes it; you can do both from its header.
 
-Piccolo reads GitHub with the [GitHub CLI](https://cli.github.com) and the account it's signed in to (`gh auth login`). It refreshes when you come back to it, and with ⌥⌘R; it sends a notification when someone comments on a listed pull request, answers you or mentions you. On a pull request, F switches tabs, O opens it on GitHub and D dismisses it from the list; on the Pull requests tab, J / K move through the list.
+### Repositories and worktrees
+
+Piccolo looks for worktrees in the repositories where agents opened local pull requests, and in ones you add. Checking out a GitHub pull request in a repository it doesn't know yet asks for your clone.
+
+**File > Clean Up Worktrees…** (⇧⌘K, or the broom at the top of the sidebar) lists every worktree with where its pull request stands, and deletes the ones you're done with; **Delete merged or closed** deletes all whose pull request was merged or closed at once, except those with uncommitted changes. The branches stay. Add a repository there too.
+
+Piccolo reads GitHub with the [GitHub CLI](https://cli.github.com) and the account it's signed in to (`gh auth login`). It refreshes when you come back to it, and with ⌥⌘R; it sends a notification when someone comments on a listed pull request, answers you or mentions you. On a pull request, F switches tabs, O opens it on GitHub and D dismisses it from the list; J / K move through the list.
 
 ## Opening pull requests from other apps
 
@@ -105,4 +111,4 @@ piccolo://pull?url=<pull request URL, URL-encoded>
 
 For example `open 'piccolo://pull?url=https%3A%2F%2Fgithub.com%2Fowner%2Frepo%2Fpull%2F123'`. Only `https://github.com/<owner>/<repo>/pull/<number>` URLs are opened; other links are ignored.
 
-Piccolo comes to the front, finds the repository among the ones you added by its GitHub remote (any remote, HTTPS or SSH), and selects the worktree with the pull request's branch, which opens on the pull request's Files changed. Without one, it fetches the branch and creates the worktree, the same way the branch picker does. A pull request from a fork is checked out as a local branch `pr/<number>`, with no upstream to push to. It needs the [GitHub CLI](https://cli.github.com) (`gh`), signed in. Piccolo never commits or pushes on its own.
+Piccolo comes to the front, finds the repository among the ones it knows by its GitHub remote (any remote, HTTPS or SSH), and shows the pull request, whose Files changed is the review of the worktree with its branch. Without one, it fetches the branch and creates the worktree. A pull request from a fork is checked out as a local branch `pr/<number>`, with no upstream to push to. It needs the [GitHub CLI](https://cli.github.com) (`gh`), signed in. Piccolo never commits or pushes on its own.

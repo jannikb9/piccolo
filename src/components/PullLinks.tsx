@@ -3,37 +3,32 @@ import { GitPullRequest, LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, confirmAction, onPullLinks, pickRepoFolder, showError } from "../lib/api";
 import { keys } from "../lib/queries";
-import { useStore } from "../store";
+import { useStore as usePullsStore } from "../pulls/store";
 
-/** Pull requests asked for in the app (the Pull requests tab), waiting for `PullLinks` to open them. */
-const requested: { url: string; showWorktree: boolean }[] = [];
+/** Pull requests asked for in the app (Check out on Files changed), waiting for `PullLinks` to open them. */
+const requested: string[] = [];
 let wake: (() => void) | null = null;
 
-/**
- * Opens a GitHub pull request's branch in its worktree, as a `piccolo://pull` link does. With
- * `showWorktree` false, the sidebar stays on the Pull requests tab: the pull request view then
- * shows the worktree's code itself.
- */
-export function openPullInWorktree(url: string, { showWorktree = true }: { showWorktree?: boolean } = {}) {
-  requested.push({ url, showWorktree });
+/** Checks out a GitHub pull request's branch in a worktree, unless one has it, as a `piccolo://pull` link does. */
+export function openPullInWorktree(url: string) {
+  requested.push(url);
   wake?.();
 }
 
 /**
  * Opens pull requests from `piccolo://pull?url=…` links that other apps open (see links.rs), and
- * from the Pull requests tab: the worktree with the pull request's branch is selected, once it's
- * fetched and checked out, on the Worktrees tab. Without the repository in Piccolo, offers to add
- * it.
+ * from Check out: the pull request's branch is fetched and checked out in a worktree, unless one
+ * has it, and the pull request is selected, so Files changed shows that worktree's review.
+ * Without a clone of the repository known to Piccolo, asks for one.
  */
 export function PullLinks() {
   const client = useQueryClient();
-  const selectWorktree = useStore((s) => s.selectWorktree);
-  const setSidebarTab = useStore((s) => s.setSidebarTab);
+  const select = usePullsStore((s) => s.select);
   /** `<owner>/<repo>#<number>` of the pull request being opened. */
   const [opening, setOpening] = useState<string | null>(null);
 
   useEffect(() => {
-    const open = async (url: string, showWorktree = true) => {
+    const open = async (url: string) => {
       const [, repo, number] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(url) ?? [];
       setOpening(`${repo}#${number}`);
       try {
@@ -49,11 +44,13 @@ export function PullLinks() {
           await api.addRepo(folder);
           opened = await api.openPull(url);
         }
-        // Also while the worktrees aren't shown (from the Pull requests tab): the new worktree must
-        // be listed before it's selected, or the selection falls back to another one.
+        // The new worktree must be listed before Files changed can find it.
         await client.invalidateQueries({ queryKey: keys.repos, refetchType: "all" });
-        selectWorktree(opened.path);
-        if (showWorktree) setSidebarTab("worktrees");
+        // Listed under Added unless another list has it, as the + adds one.
+        const key = `${repo}#${number}`;
+        const pulls = usePullsStore.getState();
+        if (!pulls.added.includes(key)) pulls.add(key);
+        if (pulls.selected !== key) select(key);
       } catch (e) {
         await showError(`Couldn't open pull request ${repo}#${number}`, String(e));
       } finally {
@@ -65,7 +62,7 @@ export function PullLinks() {
     const take = () => {
       queue = queue.then(async () => {
         for (const url of await api.takePullLinks()) await open(url);
-        for (const { url, showWorktree } of requested.splice(0)) await open(url, showWorktree);
+        for (const url of requested.splice(0)) await open(url);
       });
     };
     const unlisten = onPullLinks(take);
@@ -75,7 +72,7 @@ export function PullLinks() {
       wake = null;
       unlisten();
     };
-  }, [client, selectWorktree, setSidebarTab]);
+  }, [client, select]);
 
   if (!opening) return null;
   return (

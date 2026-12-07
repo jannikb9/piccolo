@@ -4,15 +4,12 @@ import { persist } from "zustand/middleware";
 import type { CodeThemeId } from "./lib/codeThemes";
 import type { DraftImage } from "./lib/images";
 import type { SectionId } from "./lib/sections";
-import type { DiffLayout, DiffOptions, DiffScope, LineRange, Repo, Worktree } from "./types";
+import type { DiffLayout, DiffOptions, DiffScope, LineRange } from "./types";
 
 type PathSet = Record<string, true>;
 
 /** What the panel beside the diff lists. */
 export type FileTab = "files" | "comments";
-
-/** What the sidebar lists: GitHub pull requests, or the worktrees of the added repositories. */
-export type SidebarTab = "pulls" | "worktrees";
 
 /** A comment being written, before it's saved. */
 export type Draft = { worktreeId: string; path: string; oldPath: string | null; range: LineRange; body: string };
@@ -29,9 +26,6 @@ export const panelCommentKey = (worktreeId: string) => `panel:${worktreeId}`;
 export const editKey = (messageId: number) => `edit:${messageId}`;
 
 type State = {
-  sidebarTab: SidebarTab;
-  selectedWorktreeId: string | null;
-  collapsedRepos: PathSet;
   /** File list sections the user opened or closed; others use `COLLAPSED_BY_DEFAULT`. */
   collapsedSections: Partial<Record<SectionId, boolean>>;
   /** The layout chosen in the toolbar; a narrow diff pane shows unified regardless (`useDiffLayout`). */
@@ -45,8 +39,6 @@ type State = {
   hideWhitespace: boolean;
   hideImports: boolean;
   codeTheme: CodeThemeId;
-  /** Whether launching offers to install worktrunk when it's missing; "Don't ask again" turns it off. */
-  offerWorktrunk: boolean;
   /** worktreeId → set of viewed file paths */
   viewed: Record<string, PathSet>;
   /**
@@ -75,9 +67,6 @@ type State = {
   /** Pasted screenshots of drafts, by draft key (see `replyKey` for replies). */
   draftImages: Record<string, DraftImage[]>;
 
-  setSidebarTab: (tab: SidebarTab) => void;
-  selectWorktree: (id: string) => void;
-  toggleRepo: (id: string) => void;
   setSectionCollapsed: (id: SectionId, collapsed: boolean) => void;
   setLayout: (layout: DiffLayout) => void;
   setNarrowDiff: (narrow: boolean) => void;
@@ -87,7 +76,6 @@ type State = {
   toggleHideWhitespace: () => void;
   toggleHideImports: () => void;
   setCodeTheme: (theme: CodeThemeId) => void;
-  setOfferWorktrunk: (offer: boolean) => void;
   toggleViewed: (worktreeId: string, path: string) => void;
   setCollapsed: (worktreeId: string, path: string, collapsed: boolean) => void;
   setActivePath: (path: string | null) => void;
@@ -118,9 +106,6 @@ function toggle(set: PathSet | undefined, key: string, on: boolean): PathSet {
 export const useStore = create<State>()(
   persist(
     (set, get) => ({
-      sidebarTab: "worktrees",
-      selectedWorktreeId: null,
-      collapsedRepos: {},
       collapsedSections: {},
       layout: "split",
       narrowDiff: false,
@@ -129,7 +114,6 @@ export const useStore = create<State>()(
       hideWhitespace: false,
       hideImports: false,
       codeTheme: "github",
-      offerWorktrunk: true,
       viewed: {},
       collapsed: {},
       activePath: null,
@@ -144,9 +128,6 @@ export const useStore = create<State>()(
       revealedThreads: {},
       draftImages: {},
 
-      setSidebarTab: (sidebarTab) => set({ sidebarTab }),
-      selectWorktree: (id) => set({ selectedWorktreeId: id, activePath: null }),
-      toggleRepo: (id) => set((s) => ({ collapsedRepos: toggle(s.collapsedRepos, id, !s.collapsedRepos[id]) })),
       setSectionCollapsed: (id, collapsed) => set((s) => ({ collapsedSections: { ...s.collapsedSections, [id]: collapsed } })),
       setLayout: (layout) => set({ layout }),
       setNarrowDiff: (narrowDiff) => set({ narrowDiff }),
@@ -159,7 +140,6 @@ export const useStore = create<State>()(
       toggleHideWhitespace: () => set((s) => ({ hideWhitespace: !s.hideWhitespace })),
       toggleHideImports: () => set((s) => ({ hideImports: !s.hideImports })),
       setCodeTheme: (codeTheme) => set({ codeTheme }),
-      setOfferWorktrunk: (offerWorktrunk) => set({ offerWorktrunk }),
       // Like GitHub: marking a file viewed collapses it, un-marking expands it again.
       toggleViewed: (wt, path) =>
         set((s) => {
@@ -250,15 +230,11 @@ export const useStore = create<State>()(
       },
       // Viewed state is kept in memory until it can be tied to file contents (milestone 4).
       partialize: (s) => ({
-        sidebarTab: s.sidebarTab,
-        selectedWorktreeId: s.selectedWorktreeId,
-        collapsedRepos: s.collapsedRepos,
         collapsedSections: s.collapsedSections,
         layout: s.layout,
         hideWhitespace: s.hideWhitespace,
         hideImports: s.hideImports,
         codeTheme: s.codeTheme,
-        offerWorktrunk: s.offerWorktrunk,
         fileTab: s.fileTab,
         seenCommits: s.seenCommits,
       }),
@@ -271,28 +247,6 @@ export function useDiffOptions(): DiffOptions {
   const ignoreWhitespace = useStore((s) => s.hideWhitespace);
   const hideImports = useStore((s) => s.hideImports);
   return useMemo(() => ({ ignoreWhitespace, hideImports }), [ignoreWhitespace, hideImports]);
-}
-
-/**
- * Worktrees in sidebar order: per repo, the most recently changed first and the main worktree
- * last (it is rarely what you're reviewing). Keyboard shortcuts follow the same order.
- */
-export function sortWorktrees(worktrees: Worktree[]): Worktree[] {
-  return [...worktrees].sort((a, b) => Number(a.isMain) - Number(b.isMain) || b.updatedAt - a.updatedAt);
-}
-
-export function orderedWorktrees(repos: Repo[], collapsedRepos: PathSet): Worktree[] {
-  return repos.flatMap((r) => (collapsedRepos[r.id] ? [] : sortWorktrees(r.worktrees)));
-}
-
-/** The selected worktree, falling back to the first one when the selection no longer exists. */
-export function resolveSelection(repos: Repo[], selectedId: string | null) {
-  for (const repo of repos) {
-    const worktree = repo.worktrees.find((w) => w.id === selectedId);
-    if (worktree) return { repo, worktree };
-  }
-  const repo = repos.find((r) => r.worktrees.length > 0);
-  return repo ? { repo, worktree: sortWorktrees(repo.worktrees)[0] } : undefined;
 }
 
 /** The diff layout to show: the chosen one, or unified while the diff pane is too narrow for split. */

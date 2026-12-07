@@ -52,9 +52,11 @@ impl Watchers {
         self.watch_trees(&app_for_trees, repo);
     }
 
-    pub fn unwatch(&self, repo: &str) {
-        self.repos.lock().unwrap().remove(repo);
-        self.trees.lock().unwrap().retain(|_, (r, _)| r != repo);
+    /// Watches `repo` unless it already is.
+    pub fn watch_new(&self, app: &AppHandle, repo: &str) {
+        if !self.repos.lock().unwrap().contains_key(repo) {
+            self.watch(app, repo);
+        }
     }
 
     /// Watches the files of each of `repo`'s worktrees, and stops watching those that are gone.

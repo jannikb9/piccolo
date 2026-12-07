@@ -2,18 +2,13 @@ import * as Popover from "@radix-ui/react-popover";
 import type { UseQueryResult } from "@tanstack/react-query";
 import {
   AlertTriangle,
-  Check,
   Columns2,
-  Copy,
-  FolderGit2,
-  GitBranch,
   GitCompareArrows,
-  GitMerge,
   Rows2,
   SlidersHorizontal,
 } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
-import { useAddRepo, useBranchState, useChangedFiles, useDiffScope } from "../lib/queries";
+import { useBranchState, useChangedFiles, useDiffScope } from "../lib/queries";
 import { cn, scopeKey, totals } from "../lib/utils";
 import { useDiffOptions, useStore } from "../store";
 import type { ChangedFile, DiffLayout, DiffPatch, DiffScope, GeneralThread, Repo, Thread, Worktree } from "../types";
@@ -22,7 +17,7 @@ import { BranchComments } from "./Comments";
 import { DiffView, type DiffViewHandle } from "./DiffView";
 import { PushButton } from "./PushButton";
 import { AddressButton, AgentsButton, ReviewButton } from "./SessionList";
-import { CheckBox, DiffCount, Skeleton, Tooltip, useJustDone } from "./ui";
+import { CheckBox, DiffCount, Skeleton, Tooltip } from "./ui";
 
 export function ReviewPane({
   repo,
@@ -34,7 +29,6 @@ export function ReviewPane({
   threads,
   generalThreads,
   viewRef,
-  toolbar = true,
 }: {
   repo: Repo;
   worktree: Worktree;
@@ -48,8 +42,6 @@ export function ReviewPane({
   /** Threads on the branch as a whole. */
   generalThreads: GeneralThread[];
   viewRef: Ref<DiffViewHandle>;
-  /** Off where the toolbar's parts sit elsewhere: in a pull request's rows (`AgentActions`, `DiffControls`). */
-  toolbar?: boolean;
 }) {
   const query = filesQuery.isError ? filesQuery : patchQuery;
   const { base } = useBranchState(repo, worktree);
@@ -69,7 +61,6 @@ export function ReviewPane({
 
   return (
     <main ref={mainRef} className="@container flex h-full min-w-0 flex-col bg-bg">
-      {toolbar && <Toolbar repo={repo} worktree={worktree} scope={scope} files={files} />}
       <div className="min-h-0 flex-1">
         {filesQuery.isPending || patchQuery.isPending ? (
           <DiffSkeleton />
@@ -139,48 +130,6 @@ export function ReviewPane({
 
 /** Narrower than this, the diff pane shows unified diffs: split halves would wrap nearly every line. */
 const SPLIT_MIN_WIDTH = 768;
-
-function Toolbar({
-  repo,
-  worktree,
-  scope,
-  files,
-}: {
-  repo: Repo;
-  worktree: Worktree;
-  scope: DiffScope;
-  files: ChangedFile[];
-}) {
-  const { additions, deletions } = totals(files);
-  const branch = worktree.branch ?? worktree.head;
-  const { base, merged } = useBranchState(repo, worktree);
-
-  return (
-    <header
-      data-tauri-drag-region
-      className="flex h-13 shrink-0 items-center gap-3 border-b border-border-subtle px-4"
-    >
-      <div className="flex min-w-0 items-center gap-1.5">
-        <BranchChip branch={branch} base={base} merged={merged} />
-        <span className="pointer-events-none ml-2 hidden shrink-0 items-center gap-2 text-[12px] text-fg-subtle @4xl:flex">
-          <span className="tabular">
-            {files.length} {files.length === 1 ? "file" : "files"}
-          </span>
-          <DiffCount additions={additions} deletions={deletions} />
-        </span>
-      </div>
-
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <DiffOptions />
-        <CommitPicker worktree={worktree} base={base} scope={scope} />
-        <PushButton repo={repo} worktree={worktree} />
-        <ReviewButton worktree={worktree} />
-        <AddressButton worktree={worktree} />
-        <AgentsButton worktree={worktree} />
-      </div>
-    </header>
-  );
-}
 
 /** A worktree's agents: asking for a review, to address the comments, and the sessions on it. */
 export function AgentActions({ worktree }: { worktree: Worktree }) {
@@ -323,57 +272,6 @@ function LayoutSwitch() {
   return narrow ? <Tooltip label="Split diffs are only available in a wider window">{group}</Tooltip> : group;
 }
 
-/**
- * The branch name, copied by a click. Hovering swaps its icon for a copy icon, the cue that a
- * click copies; after a click it shows a check and the tooltip says so. Long names are cut short
- * and the tooltip has the whole name.
- */
-function BranchChip({ branch, base, merged }: { branch: string; base: string | null; merged: boolean }) {
-  const [copied, markCopied] = useJustDone();
-  const BranchIcon = merged ? GitMerge : GitBranch;
-  return (
-    <Tooltip
-      label={
-        <span className="flex max-w-120 flex-col gap-0.5">
-          <span className="font-mono break-all text-fg">{branch}</span>
-          {base ? (
-            <span>
-              {merged ? "Merged into" : "Into"} <span className="font-mono">{base}</span>
-            </span>
-          ) : (
-            "No main or master branch found; showing uncommitted changes"
-          )}
-          <span className="text-fg-subtle">{copied ? "Copied" : "Click to copy"}</span>
-        </span>
-      }
-    >
-      <button
-        type="button"
-        aria-label={`Copy branch name ${branch}`}
-        onClick={(e) => {
-          // Keeps the tooltip open, so it can say the name was copied.
-          e.preventDefault();
-          navigator.clipboard.writeText(branch).then(markCopied);
-        }}
-        className={cn(
-          "group flex h-6 max-w-80 min-w-24 items-center gap-1.5 rounded-md px-2 text-[12.5px] font-medium transition-colors",
-          merged ? "bg-merged-soft text-merged hover:bg-merged/25" : "bg-bg-hover hover:bg-bg-active",
-        )}
-      >
-        {copied ? (
-          <Check className={cn("size-3.5 shrink-0", !merged && "text-fg-muted")} strokeWidth={2.5} />
-        ) : (
-          <>
-            <BranchIcon className={cn("size-3.5 shrink-0 group-hover:hidden", !merged && "text-fg-subtle")} />
-            <Copy className={cn("hidden size-3.5 shrink-0 group-hover:block", !merged && "text-fg-muted")} />
-          </>
-        )}
-        <span className="truncate">{branch}</span>
-      </button>
-    </Tooltip>
-  );
-}
-
 function CenteredMessage({
   icon,
   title,
@@ -419,32 +317,5 @@ function DiffSkeleton() {
         </div>
       ))}
     </div>
-  );
-}
-
-export function Welcome({ loading }: { loading: boolean }) {
-  const addRepo = useAddRepo();
-  return (
-    <main className="flex h-full flex-col bg-bg">
-      <header data-tauri-drag-region className="h-13 shrink-0 border-b border-border-subtle" />
-      {!loading && (
-        <CenteredMessage
-          icon={<FolderGit2 className="size-5" />}
-          title="Review changes across your worktrees"
-          action={
-            <button
-              type="button"
-              onClick={() => addRepo.mutate()}
-              className="mt-5 h-8 rounded-md bg-primary px-3.5 text-[13px] font-medium text-primary-fg hover:bg-primary-hover"
-            >
-              Add repository
-            </button>
-          }
-        >
-          Add a git repository and every worktree in it shows up in the sidebar, ready to review against its base
-          branch.
-        </CenteredMessage>
-      )}
-    </main>
   );
 }

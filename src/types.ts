@@ -21,9 +21,10 @@ export type Worktree = {
   name: string;
   /** `null` when HEAD is detached. */
   branch: string | null;
-  /** The name the user gave the work on it, if any (it follows the branch). */
-  title: string | null;
-  /** Its name made from the branch, e.g. "Dispatch cmdk search" for `codex/dispatch-cmdk-search`. */
+  /**
+   * Its name made from the branch, shown when it has no local pull request, e.g. "Dispatch cmdk
+   * search" for `codex/dispatch-cmdk-search`.
+   */
   autoTitle: string;
   head: string;
   isMain: boolean;
@@ -32,6 +33,26 @@ export type Worktree = {
   /** Commits its branch has that the remote branch doesn't; `null` while the branch isn't on the remote. */
   unpushed: number | null;
   /** Last time anything in the worktree changed, epoch ms. */
+  updatedAt: number;
+};
+
+/**
+ * A local pull request: a branch an agent asked to have reviewed (`piccolo pr create`), with a
+ * title and a description, kept on this computer. One per branch of a repository.
+ */
+export type LocalPull = {
+  id: number;
+  /** The repository's id: its main worktree's path. */
+  repo: string;
+  branch: string;
+  title: string;
+  /** Markdown. */
+  body: string;
+  /** The agent that opened it, by the name it gave. */
+  authorName: string | null;
+  closed: boolean;
+  /** Epoch ms. */
+  createdAt: number;
   updatedAt: number;
 };
 
@@ -255,17 +276,6 @@ export type SymbolSearch = {
   hits: SymbolHit[];
   /** Some references were left out. */
   truncated: boolean;
-};
-
-/** A branch on a remote, to check out in a new worktree. */
-export type RemoteBranch = {
-  /** The local branch name, e.g. `feat/x` for `origin/feat/x`. */
-  name: string;
-  remoteRef: string;
-  author: string;
-  subject: string;
-  /** Commit date of the tip, epoch ms. */
-  updatedAt: number;
 };
 
 /** A newer release than the running app, found by `checkUpdate`. */

@@ -3,6 +3,7 @@
 
 use crate::comments::{self, Author, By, ExcerptRow, LineRange, NewThread, Side, Store, Target, Thread};
 use crate::git::{self, DiffOptions, DiffRange, LineKind, Result, Scope};
+use crate::local_pulls::LocalPull;
 use crate::repos;
 use crate::requests::Kind;
 use crate::sessions::{shell_quote, Caller};
@@ -11,9 +12,18 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 const HELP: &str = "\
-piccolo — read, answer and write review comments on the current branch
+piccolo — open a pull request for the current branch in Piccolo, and read, answer and write
+review comments on it
 
 Usage:
+  piccolo pr create --title <title> <description>
+                                     Open a local pull request for the branch, so it shows in
+                                     Piccolo to be reviewed: a title on one line, and a description
+                                     in Markdown (- reads it from stdin). It stays on this computer
+  piccolo pr edit [--title <title>] [<description>]
+                                     Change the branch's pull request
+  piccolo pr view [--json]           Show the branch's pull request
+  piccolo pr close                   Close the branch's pull request (`pr create` opens it again)
   piccolo comments [<id>...] [--all] [--json]
                                      Open comments on this branch (--all includes resolved ones),
                                      or only the ones whose ids are given
@@ -28,8 +38,6 @@ Usage:
   piccolo done [--request <id>] [--implement]
                                      Say you've finished reviewing the branch (--implement:
                                      addressing comments on it)
-  piccolo connect                    Tell Piccolo this session works on the worktree, so it lists the
-                                     session there (any command does this; this one only does that)
   piccolo resolve <id>               Mark a comment resolved
   piccolo reopen <id>                Reopen a resolved comment
   piccolo guide [--request <id>]     How to review this branch as an agent (--request: what
@@ -39,7 +47,7 @@ Usage:
                                      the ones whose ids are given)
 
 Every command works on the worktree in the current folder, or the one `-C <worktree>` names: a
-path, or a branch or worktree folder name in a repository added to the app. File paths are then
+path, or a branch or worktree folder name in a repository Piccolo knows. File paths are then
 relative to that worktree.
 
 A message of `-` (or none) is read from stdin. `--as <name>` signs a reply, comment or review with
@@ -53,7 +61,7 @@ Comments are shown in Piccolo and belong to the branch checked out in the curren
 pub fn run_if_command() -> Option<i32> {
     let (worktree, args) = take_worktree_option(std::env::args().skip(1).collect());
     let command = args.first().map(String::as_str).unwrap_or_default();
-    if !matches!(command, "comments" | "reply" | "thumbs-up" | "comment" | "done" | "connect" | "resolve" | "reopen" | "guide" | "help" | "--help" | "-h") {
+    if !matches!(command, "pr" | "comments" | "reply" | "thumbs-up" | "comment" | "done" | "resolve" | "reopen" | "guide" | "help" | "--help" | "-h") {
         // `-C` only belongs to the command line; without a command it's the app being launched.
         worktree.as_ref()?;
         eprintln!("piccolo: missing command\n\n{HELP}");
@@ -110,7 +118,7 @@ impl Folder {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
         match worktree {
             None => Ok(Self { path: cwd, explicit: false }),
-            Some(name) => Ok(Self { path: find_worktree(&cwd, name, &repos::saved_paths())?, explicit: true }),
+            Some(name) => Ok(Self { path: find_worktree(&cwd, name, &repos::known_paths(&repos::saved_paths()))?, explicit: true }),
         }
     }
 
@@ -153,6 +161,7 @@ fn find_worktree(cwd: &Path, name: &str, repos: &[String]) -> Result<PathBuf> {
 fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>) -> Result<()> {
     let session = caller.map(|c| c.id.as_str());
     match command {
+        "pr" => pull_request(args, folder),
         "comments" => {
             let args = Args::parse(args, &["--all", "--json"])?;
             let only = args.positional.iter().map(|id| thread_id(std::slice::from_ref(id))).collect::<Result<Vec<_>>>()?;
@@ -216,17 +225,6 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
             }
             Ok(())
         }
-        "connect" => {
-            // `run_if_command` has already recorded the session on this worktree.
-            if !args.is_empty() {
-                return Err("`connect` takes no arguments".into());
-            }
-            match caller {
-                Some(_) => println!("Connected this session to {}.", folder.target()?.label()),
-                None => println!("Not inside an agent session, so there is nothing to connect."),
-            }
-            Ok(())
-        }
         "resolve" | "reopen" => {
             let id = thread_id(args)?;
             Store::open()?.set_resolved(id, command == "resolve")?;
@@ -265,8 +263,72 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
     }
 }
 
+/// `piccolo pr <create|edit|view|close>`: the local pull request of the folder's branch.
+fn pull_request(args: &[String], folder: &Folder) -> Result<()> {
+    let (sub, rest) = args.split_first().ok_or_else(|| format!("missing pr command: create, edit, view or close\n\n{HELP}"))?;
+    let target = folder.target()?;
+    let store = Store::open()?;
+    let existing = || -> Result<LocalPull> {
+        store.local_pull(&target)?.ok_or_else(|| {
+            let via = folder.option(&target);
+            format!("{} has no pull request yet; open one with `piccolo{via} pr create --title <title> <description>`", target.label())
+        })
+    };
+    // A description is only read from stdin when asked for with `-`: waiting on a terminal would hang.
+    let description = |words: &[String]| -> Result<Option<String>> {
+        match words {
+            [] => Ok(None),
+            [dash] if dash == "-" => message(words).map(Some),
+            _ => Ok(Some(words.join(" "))),
+        }
+    };
+    match sub.as_str() {
+        "create" => {
+            let args = Args::parse(rest, &["--title", "--as"])?;
+            let title = args.value("--title").ok_or("say what the pull request is: --title <title>")?;
+            let body = description(&args.positional)?
+                .ok_or("describe the pull request after the title: what changed and why, in Markdown (- reads it from stdin)")?;
+            let base = git::default_branch(Path::new(&target.repo));
+            if let (Some(branch), Some(base)) = (target.branch.as_deref(), base.as_deref()) {
+                if branch == base.trim_start_matches("origin/") {
+                    return Err(format!("{branch} is the repository's default branch, which pull requests go into; open one from the branch with the changes"));
+                }
+            }
+            let name = agent_name(args.value("--as"))?;
+            let pull = store.create_local_pull(&target, &title, &body, name.as_deref())?;
+            println!("Opened the pull request \"{}\" for {}. It shows in Piccolo, to be reviewed there.", pull.title, target.label());
+        }
+        "edit" => {
+            let args = Args::parse(rest, &["--title"])?;
+            let body = description(&args.positional)?;
+            let title = args.value("--title");
+            if title.is_none() && body.is_none() {
+                return Err("nothing to change: give --title <title>, a description, or both".into());
+            }
+            let pull = store.edit_local_pull(existing()?.id, title.as_deref(), body.as_deref())?;
+            println!("Changed the pull request \"{}\".", pull.title);
+        }
+        "view" => {
+            let args = Args::parse(rest, &["--json"])?;
+            let pull = existing()?;
+            if args.has("--json") {
+                println!("{}", serde_json::to_string_pretty(&pull).map_err(|e| e.to_string())?);
+            } else {
+                let state = if pull.closed { "closed" } else { "open" };
+                println!("{}\n{} · {state}\n\n{}", pull.title, pull.branch, pull.body);
+            }
+        }
+        "close" => {
+            let pull = store.set_local_pull_closed(existing()?.id, true)?;
+            println!("Closed the pull request \"{}\".", pull.title);
+        }
+        other => return Err(format!("unknown pr command {other}: create, edit, view or close")),
+    }
+    Ok(())
+}
+
 /// Options that take a value.
-const VALUED: &[&str] = &["--as", "--request"];
+const VALUED: &[&str] = &["--as", "--request", "--title"];
 
 /// A command's arguments: the options it takes, and the rest in order.
 struct Args {

@@ -309,6 +309,7 @@ impl Store {
         sql(conn.execute_batch(requests::SCHEMA))?;
         sql(conn.execute_batch(titles::SCHEMA))?;
         sql(conn.execute_batch(crate::pulls::SCHEMA))?;
+        sql(conn.execute_batch(crate::local_pulls::SCHEMA))?;
         let has_column = |table: &str, column: &str| -> Result<bool> {
             sql(conn.query_row(
                 "SELECT COUNT(*) > 0 FROM pragma_table_info(?1) WHERE name = ?2",

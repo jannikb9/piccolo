@@ -8,15 +8,13 @@ import type { GeneralThread, Repo, Thread, Worktree } from "../types";
 import type { DiffViewHandle } from "./DiffView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { FilePanel } from "./FilePanel";
-import { ReviewPane, Welcome } from "./ReviewPane";
-
-type ReviewProps = Parameters<typeof ReviewPanels>[0];
+import { ReviewPane } from "./ReviewPane";
 
 /**
- * A worktree's review in a group of its own, on the Worktrees tab and in a pull request's Files
- * changed: the file list keeps its width in both.
+ * A worktree's review in a group of its own, for a pull request's Files changed, local or on
+ * GitHub: the file list keeps its width in both.
  */
-export function ReviewGroup(props: ReviewProps) {
+export function ReviewGroup(props: { repo: Repo; worktree: Worktree }) {
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "review-layout", storage: localStorage });
   return (
     <Group orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
@@ -27,26 +25,9 @@ export function ReviewGroup(props: ReviewProps) {
 
 /**
  * A worktree's review: the changed files (or its comments) beside the diff, as two panels of the
- * `Group` it's in. Without a worktree, the diff panel welcomes instead (`loading` while
- * repositories are read).
+ * `Group` it's in.
  */
-export function ReviewPanels({
-  repo,
-  worktree,
-  loading = false,
-  sidebarCollapsed,
-  onToggleSidebar,
-  toolbar = true,
-}: {
-  repo: Repo | undefined;
-  worktree: Worktree | undefined;
-  loading?: boolean;
-  /** With the sidebar hidden, the file list's header holds the button to show it again. */
-  sidebarCollapsed: boolean;
-  onToggleSidebar: () => void;
-  /** Whether the diff has its toolbar; a pull request has the toolbar's parts in its rows instead. */
-  toolbar?: boolean;
-}) {
+function ReviewPanels({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
   const diffOptions = useDiffOptions();
   const pinActivePath = useStore((s) => s.pinActivePath);
   const viewRef = useRef<DiffViewHandle>(null);
@@ -88,42 +69,35 @@ export function ReviewPanels({
   return (
     <>
       <Panel id="files" defaultSize={272} minSize={220} maxSize={520} groupResizeBehavior="preserve-pixel-size">
-        <ErrorBoundary what="the file list" resetKey={worktree?.id}>
+        <ErrorBoundary what="the file list" resetKey={worktree.id}>
           <FilePanel
             worktree={worktree}
-            worktreeId={worktree?.id ?? ""}
+            worktreeId={worktree.id}
             sections={sections}
             fileCount={files.length}
             viewedCount={viewedCount}
             commentCounts={commentCounts}
             threads={threads}
             generalThreads={generalThreads}
-            loading={!!worktree && filesQuery.isPending}
+            loading={filesQuery.isPending}
             onSelect={jumpTo}
-            sidebarCollapsed={sidebarCollapsed}
-            onToggleSidebar={onToggleSidebar}
           />
         </ErrorBoundary>
       </Panel>
       <ResizeHandle />
       <Panel id="diff" minSize={400}>
-        <ErrorBoundary what="the diff" resetKey={worktree?.id}>
-          {repo && worktree ? (
-            <ReviewPane
-              repo={repo}
-              worktree={worktree}
-              scope={scope}
-              files={files}
-              filesQuery={filesQuery}
-              patchQuery={patchQuery}
-              threads={threads}
-              generalThreads={generalThreads}
-              viewRef={viewRef}
-              toolbar={toolbar}
-            />
-          ) : (
-            <Welcome loading={loading} />
-          )}
+        <ErrorBoundary what="the diff" resetKey={worktree.id}>
+          <ReviewPane
+            repo={repo}
+            worktree={worktree}
+            scope={scope}
+            files={files}
+            filesQuery={filesQuery}
+            patchQuery={patchQuery}
+            threads={threads}
+            generalThreads={generalThreads}
+            viewRef={viewRef}
+          />
         </ErrorBoundary>
       </Panel>
     </>

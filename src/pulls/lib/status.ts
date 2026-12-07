@@ -1,4 +1,4 @@
-import type { Check, MergeState, PullDetail, Reviewer, RollupState } from "../types";
+import type { Check, MergeState, PullDetail, Reviewer } from "../types";
 import { plural } from "./utils";
 
 export type Tone = "ok" | "bad" | "warn" | "neutral" | "pending";
@@ -107,9 +107,6 @@ export function blockedBy(pull: Pick<PullDetail, "reviewDecision" | "checks">): 
 }
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-export const rollupTone = (state: RollupState | null): Tone =>
-  state === "success" ? "ok" : state === "failure" || state === "error" ? "bad" : state ? "pending" : "neutral";
 
 export const toneText: Record<Tone, string> = {
   ok: "text-add",

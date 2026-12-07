@@ -6,7 +6,6 @@ import { cn, totals, type TreeNode } from "../lib/utils";
 import { useStore, type FileTab } from "../store";
 import type { ChangedFile, GeneralThread, Thread, Worktree } from "../types";
 import { CommentList } from "./CommentList";
-import { SidebarToggle } from "./Sidebar";
 import { DiffCount, Skeleton, StatusLetter } from "./ui";
 
 export function FilePanel({
@@ -20,8 +19,6 @@ export function FilePanel({
   generalThreads,
   loading,
   onSelect,
-  sidebarCollapsed,
-  onToggleSidebar,
 }: {
   /** For comments on the branch as a whole. */
   worktree: Worktree | undefined;
@@ -37,9 +34,6 @@ export function FilePanel({
   commentCounts: Map<string, number>;
   loading: boolean;
   onSelect: (path: string) => void;
-  /** With the sidebar hidden, this panel's header holds the traffic lights and the button to show it again. */
-  sidebarCollapsed: boolean;
-  onToggleSidebar: () => void;
 }) {
   const progress = fileCount === 0 ? 0 : viewedCount / fileCount;
   const tab = useStore((s) => s.fileTab);
@@ -51,20 +45,12 @@ export function FilePanel({
 
   return (
     <div className="flex h-full flex-col border-r border-border-subtle bg-bg">
-      <header
-        data-tauri-drag-region
-        className={cn(
-          "flex h-13 shrink-0 items-center gap-2 border-b border-border-subtle px-3",
-          // The macOS traffic lights end 77px in; leave a clear gap after them.
-          sidebarCollapsed && "pl-[86px]",
-        )}
-      >
+      <header data-tauri-drag-region className="flex h-13 shrink-0 items-center gap-2 border-b border-border-subtle px-3">
         {/* A size container, so the tabs drop their labels for icons when there's no room for them. */}
         <div role="tablist" aria-label="Show" className="@container flex min-w-0 flex-1 items-center gap-0.5">
           <TabButton tab="files" current={tab} onSelect={setTab} label="Files" icon={Files} count={fileCount} />
           <TabButton tab="comments" current={tab} onSelect={setTab} label="Comments" icon={MessageSquare} count={openComments} unread={unread} />
         </div>
-        {sidebarCollapsed && <SidebarToggle collapsed onToggle={onToggleSidebar} />}
       </header>
       <div className="h-px shrink-0 bg-border-subtle">
         <div className="h-full bg-accent transition-[width] duration-300 ease-out" style={{ width: `${progress * 100}%` }} />

@@ -1,12 +1,12 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as RadioGroup from "@radix-ui/react-radio-group";
-import { Check, X } from "lucide-react";
+import { AlertTriangle, Check, LoaderCircle, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { isTauri, onOpenSettings } from "../lib/api";
 import { codeThemes, type CodeThemeId } from "../lib/codeThemes";
 import { useWorktrunk } from "../lib/queries";
 import { useStore } from "../store";
-import { InstallButton, InstallStatus, WORKTRUNK_BLURB } from "./WorktrunkDialog";
+import { Button, Tooltip } from "./ui";
 
 /** App settings, opened from the app menu or with ⌘,. */
 export function SettingsDialog() {
@@ -113,5 +113,57 @@ function Choice({ value, label, description }: { value: string; label: string; d
         <span className="block text-[12px] text-fg-subtle">{description}</span>
       </span>
     </RadioGroup.Item>
+  );
+}
+
+/** What worktrunk does for Piccolo. */
+const WORKTRUNK_BLURB =
+  "We recommend worktrunk for worktrees: Piccolo then creates a pull request's worktree where your others live and runs your project's hooks (like installing dependencies), and removes worktrees in the background. It's optional: without it, Piccolo uses plain git.";
+
+/**
+ * Installs worktrunk, which needs Homebrew: without it the button is disabled and its tooltip says
+ * why. A disabled button gets no pointer events, so the tooltip hangs on a wrapper.
+ */
+function InstallButton({
+  homebrew,
+  busy,
+  onClick,
+  children,
+}: {
+  homebrew: boolean | null;
+  busy: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  const button = (
+    <Button variant="primary" data-primary disabled={homebrew !== true || busy} onClick={onClick}>
+      {children}
+    </Button>
+  );
+  if (homebrew !== false) return button;
+  return (
+    <Tooltip label="Installing worktrunk needs Homebrew (brew.sh)">
+      <span tabIndex={0} className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-accent">
+        {button}
+      </span>
+    </Tooltip>
+  );
+}
+
+/** Progress while installing, or why it failed. */
+function InstallStatus({ busy, error }: { busy: boolean; error: unknown }) {
+  if (busy) {
+    return (
+      <p className="flex items-center gap-1.5 text-[12px] text-fg-subtle">
+        <LoaderCircle className="size-3.5 animate-spin" /> Installing…
+      </p>
+    );
+  }
+  if (!error) return null;
+  return (
+    <p className="flex min-w-0 items-center gap-1.5 text-[12px] text-fg-muted" title={String(error)}>
+      <AlertTriangle className="size-3.5 shrink-0 text-del" />
+      <span className="truncate">Couldn't install: {String(error)}</span>
+    </p>
   );
 }

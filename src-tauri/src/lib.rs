@@ -5,6 +5,7 @@ mod git;
 mod github;
 mod imports;
 mod links;
+mod local_pulls;
 mod menu;
 mod navigate;
 mod programs;
@@ -43,7 +44,7 @@ pub fn run() {
             let handle = app.handle();
             let repos = Repos::load(handle);
             let watchers = Watchers::default();
-            for path in repos.paths() {
+            for path in repos::known_paths(&repos.paths()) {
                 watchers.watch(handle, &path);
             }
             watchers.watch_comments(handle);
@@ -55,9 +56,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             repos::list_repos,
             repos::add_repo,
-            repos::remove_repo,
-            repos::reorder_repos,
             repos::worktree_merged,
+            local_pulls::list_local_pulls,
+            local_pulls::edit_local_pull,
+            local_pulls::set_local_pull_closed,
             pulls::pull_requests,
             links::take_pull_links,
             links::open_pull,
@@ -65,13 +67,8 @@ pub fn run() {
             repos::changed_files,
             repos::diff_patch,
             repos::commits,
-            repos::remote_branches,
-            repos::fetch_remotes,
-            repos::add_worktree,
             repos::remove_worktree,
             repos::push_worktree,
-            repos::switch_to_default,
-            titles::rename_worktree,
             repos::file_versions,
             comments::list_threads,
             comments::add_thread,

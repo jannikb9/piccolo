@@ -38,7 +38,7 @@ function Background() {
   return null;
 }
 
-/** The sidebar's header buttons on the Pull requests tab. */
+/** The sidebar's header buttons for the pull requests: add one by hand, and refresh. */
 export function PullsSidebarButtons() {
   return (
     <PullsProvider>
@@ -47,11 +47,11 @@ export function PullsSidebarButtons() {
   );
 }
 
-/** The sidebar's list on the Pull requests tab. */
-export function PullsSidebar() {
+/** The sidebar's list, after `local`: the local pull requests. */
+export function PullsSidebar({ local }: { local?: ReactNode }) {
   return (
     <PullsProvider>
-      <PullList />
+      <PullList local={local} />
     </PullsProvider>
   );
 }

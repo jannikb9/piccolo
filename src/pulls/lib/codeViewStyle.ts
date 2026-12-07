@@ -5,9 +5,6 @@ import type { CSSProperties } from "react";
  * which uses the same library: GitHub's syntax colours, and the diff colours of styles.css.
  */
 
-/** GitHub's own syntax themes; the diff follows the system's appearance, like the app. */
-export const CODE_THEMES = { dark: "github-dark-default", light: "github-light-default" } as const;
-
 /** Code and chrome share the app's fonts. */
 export const viewStyle = {
   "--diffs-font-family": '"JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace',
