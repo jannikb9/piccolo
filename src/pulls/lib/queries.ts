@@ -1,0 +1,456 @@
+import { focusManager, keepPreviousData, QueryClient, useMutation, useQueries, useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
+import { githubJobLog, githubMergeAsync, githubMutation, githubRerun, githubRest, onRefresh, onWindowFocusChanged, type MergeAsyncResult } from "./api";
+import { readFailures } from "./failures";
+import { stackBelow } from "./stacks";
+import type { MergeMessage } from "./mergeMessage";
+import { pullKey, useStore } from "../store";
+import type { Check, Comment, Label, MergeMethod, PullDetail, PullLists, PullSummary, ReactionContent, Reference } from "../types";
+import {
+  fetchCommitFiles,
+  fetchPullCommits,
+  fetchPullDetail,
+  fetchPullFiles,
+  fetchPullLists,
+  fetchReferences,
+  fetchRepoLabels,
+  fetchSearchOwners,
+  searchPulls,
+} from "./github";
+
+export const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 30_000,
+      retry: 1,
+      // Little polls: GitHub's rate limit is shared with everything using the account. Coming back
+      // to Piccolo refreshes what's shown, if it's older than half a minute, and ⇧⌘R does at once.
+      // Only the open pull request is watched, while its checks run.
+      refetchOnWindowFocus: true,
+    },
+  },
+});
+
+// Tauri's window focus, not the document's visibility, says whether the app is in front.
+focusManager.setEventListener((setFocused) => onWindowFocusChanged((focused) => setFocused(focused)));
+
+export const keys = {
+  lists: ["lists"] as const,
+  detail: (repo: string, number: number) => ["detail", repo, number] as const,
+};
+
+const LISTS_CACHE = "piccolo.pulls.lists";
+
+/** The lists as last fetched, so the app opens with them while it asks GitHub again. */
+function cachedLists(): { data: PullLists; at: number } | undefined {
+  try {
+    const cached = JSON.parse(localStorage.getItem(LISTS_CACHE) ?? "null");
+    // Lists cached before pull requests could be added have none.
+    return cached?.data?.mine ? { ...cached, data: { added: [], ...cached.data } } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function fetchAndCacheLists(): Promise<PullLists> {
+  const data = await fetchPullLists(useStore.getState().added);
+  try {
+    localStorage.setItem(LISTS_CACHE, JSON.stringify({ data, at: Date.now() }));
+  } catch {
+    // Without storage the app just opens empty next time.
+  }
+  return data;
+}
+
+export function usePullLists() {
+  return useQuery({
+    queryKey: keys.lists,
+    queryFn: fetchAndCacheLists,
+    initialData: () => cachedLists()?.data,
+    initialDataUpdatedAt: () => cachedLists()?.at,
+  });
+}
+
+/** How often the open pull request is asked again while a check runs: with Piccolo in front, and behind. */
+const WATCHING = 10_000;
+const WATCHING_BEHIND = 60_000;
+
+/**
+ * The pull request that's open. GitHub can't tell Piccolo when a check finishes, so while one runs it
+ * asks again every 10 seconds (every minute while Piccolo is behind), and not at all once none does.
+ * Each costs 3 of GitHub's 5,000 points an hour, and no search: about 1,100 an hour while watching.
+ */
+export function usePullDetail(repo: string | null, number: number | null) {
+  return useQuery({
+    queryKey: keys.detail(repo ?? "", number ?? 0),
+    queryFn: async () => {
+      const pull = await fetchPullDetail(repo!, number!);
+      showChecksInLists(pull);
+      return pull;
+    },
+    enabled: !!repo && !!number,
+    refetchInterval: (query) =>
+      query.state.data?.state === "open" && query.state.data.checks.some((c) => c.status === "pending")
+        ? focusManager.isFocused()
+          ? WATCHING
+          : WATCHING_BEHIND
+        : false,
+    refetchIntervalInBackground: true,
+  });
+}
+
+/** The sidebar row of `pull` with its CI as just read, so it needn't search again to show it. */
+function showChecksInLists(pull: PullDetail) {
+  const lists = queryClient.getQueryData<PullLists>(keys.lists);
+  const sections = ["mine", "reviewRequested", "involved", "added"] as const;
+  const changed = (p: PullSummary) => p.id === pull.id && p.checks !== pull.checkState;
+  if (!lists || !sections.some((s) => lists[s].some(changed))) return;
+  const updated = { ...lists };
+  for (const s of sections) updated[s] = lists[s].map((p) => (changed(p) ? { ...p, checks: pull.checkState } : p));
+  // The rest of the lists is as old as it was: coming back to Piccolo still refreshes them.
+  queryClient.setQueryData(keys.lists, updated, { updatedAt: queryClient.getQueryState(keys.lists)?.dataUpdatedAt });
+}
+
+
+/** Adds a pull request to the sidebar, listed at once with what the search found. */
+export async function addPull(pull: PullSummary) {
+  useStore.getState().add(pullKey(pull));
+  // A fetch already under way doesn't know it yet.
+  await queryClient.cancelQueries({ queryKey: keys.lists });
+  queryClient.setQueryData<PullLists>(keys.lists, (l) => l && { ...l, added: [pull, ...l.added.filter((p) => p.id !== pull.id)] });
+}
+
+/** Takes a pull request added by hand off the sidebar. */
+export async function removePull(key: string) {
+  useStore.getState().remove(key);
+  await queryClient.cancelQueries({ queryKey: keys.lists });
+  queryClient.setQueryData<PullLists>(keys.lists, (l) => l && { ...l, added: l.added.filter((p) => pullKey(p) !== key) });
+}
+
+/** Pull requests for what was typed in "Add a pull request". */
+export function useFindPulls(input: string) {
+  const lists = usePullLists();
+  const owners = useQuery({ queryKey: ["owners"], queryFn: fetchSearchOwners, staleTime: 60 * 60_000 });
+  const repos = lists.data ? [...new Set([...lists.data.mine, ...lists.data.reviewRequested, ...lists.data.involved, ...lists.data.added].map((p) => p.repo))] : [];
+  return useQuery({
+    queryKey: ["find", input],
+    queryFn: () => searchPulls(input, { ...owners.data!, repos }),
+    enabled: !!input && !!owners.data,
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+/**
+ * What the log of a failed GitHub Actions job says went wrong. A finished job's log doesn't
+ * change, and a job run again is a new job; only what was read from the log is kept.
+ */
+export function useJobFailures(repo: string, job: number) {
+  return useQuery(failuresQuery(repo, job));
+}
+
+/** What the logs of several failed jobs say, in their order. */
+export function useJobsFailures(repo: string, jobs: number[]) {
+  return useQueries({ queries: jobs.map((job) => failuresQuery(repo, job)) });
+}
+
+const failuresQuery = (repo: string, job: number) => ({
+  queryKey: ["failures", repo, job],
+  queryFn: async () => readFailures(await githubJobLog(repo, job)),
+  staleTime: Infinity,
+});
+
+/** A pull request's commits, fetched again when it's pushed to. */
+export function usePullCommits(pull: PullDetail, enabled = true) {
+  return useQuery({
+    queryKey: ["commits", pull.repo, pull.number, pull.headCommit?.oid],
+    queryFn: () => fetchPullCommits(pull.repo, pull.number),
+    staleTime: Infinity,
+    enabled,
+  });
+}
+
+/** What the pull request changes, or one of its commits (`commit`). A commit's changes never change. */
+export function usePullFiles(pull: PullDetail, commit: string | null) {
+  return useQuery({
+    queryKey: commit ? ["commit-files", pull.repo, commit] : ["files", pull.repo, pull.number, pull.headCommit?.oid],
+    queryFn: () => (commit ? fetchCommitFiles(pull.repo, commit) : fetchPullFiles(pull.repo, pull.number, pull.changedFiles)),
+    staleTime: Infinity,
+  });
+}
+
+/**
+ * The references asked for in the same moment (all of a description's) are fetched together: one
+ * query, not one each.
+ */
+let batch: { keys: Set<string>; result: Promise<Map<string, Reference>> } | null = null;
+
+function fetchReference(key: string): Promise<Reference | null> {
+  if (!batch) {
+    const keys = new Set<string>();
+    const result = new Promise<Map<string, Reference>>((resolve, reject) =>
+      setTimeout(() => {
+        batch = null;
+        fetchReferences([...keys]).then(resolve, reject);
+      }, 10),
+    );
+    batch = { keys, result };
+  }
+  batch.keys.add(key);
+  return batch.result.then((found) => found.get(key) ?? null);
+}
+
+/** A pull request or issue a comment links to, by "owner/repo#number"; null if it can't be seen. */
+export function useReference(key: string) {
+  return useQuery({ queryKey: ["reference", key], queryFn: () => fetchReference(key), staleTime: 5 * 60_000 });
+}
+
+/** "Refresh Pull Requests" in the menu fetches everything again. */
+export function useRefreshFromMenu() {
+  useEffect(() => onRefresh(() => queryClient.invalidateQueries()), []);
+}
+
+const LABELS_CACHE = "piccolo.pulls.labels";
+const DAY = 24 * 60 * 60_000;
+
+type CachedLabels = Record<string, { labels: Required<Label>[]; at: number }>;
+
+function cachedLabels(): CachedLabels {
+  try {
+    return JSON.parse(localStorage.getItem(LABELS_CACHE) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+async function fetchAndCacheLabels(repo: string): Promise<Required<Label>[]> {
+  const labels = await fetchRepoLabels(repo);
+  try {
+    localStorage.setItem(LABELS_CACHE, JSON.stringify({ ...cachedLabels(), [repo]: { labels, at: Date.now() } }));
+  } catch {
+    // Without storage they're fetched again next launch.
+  }
+  return labels;
+}
+
+/**
+ * A repository's labels, kept across launches as they rarely change: shown at once, and fetched
+ * again in the background once a day, or when the pull request has one they don't (`applied`),
+ * which means one was added since.
+ */
+export function useRepoLabels(repo: string, applied: Label[], enabled: boolean) {
+  return useQuery({
+    queryKey: ["labels", repo],
+    queryFn: () => fetchAndCacheLabels(repo),
+    enabled,
+    initialData: () => cachedLabels()[repo]?.labels,
+    initialDataUpdatedAt: () => cachedLabels()[repo]?.at,
+    staleTime: (query) => (applied.some((l) => l.id && !query.state.data?.some((known) => known.id === l.id)) ? 0 : DAY),
+  });
+}
+
+/**
+ * Changes a pull request on GitHub, showing the change at once: `apply` edits what's shown, which
+ * goes back if GitHub refuses. The pull request and the lists are fetched again either way.
+ */
+function useChange<V>(pull: PullDetail, send: (vars: V) => Promise<void>, apply: (pull: PullDetail, vars: V) => PullDetail) {
+  const key = keys.detail(pull.repo, pull.number);
+  return useMutation({
+    mutationFn: send,
+    onMutate: async (vars: V) => {
+      await queryClient.cancelQueries({ queryKey: key });
+      const before = queryClient.getQueryData<PullDetail>(key);
+      if (before) queryClient.setQueryData(key, apply(before, vars));
+      return { before };
+    },
+    onError: (_error, _vars, context) => {
+      if (context?.before) queryClient.setQueryData(key, context.before);
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: key });
+      queryClient.invalidateQueries({ queryKey: keys.lists });
+    },
+  });
+}
+
+/** Assigns the signed-in user to the pull request (`assign`), or unassigns them. */
+export function useAssignSelf(pull: PullDetail) {
+  return useChange(
+    pull,
+    (assign: boolean) => githubMutation(assign ? "assign" : "unassign", { id: pull.id, users: [pull.viewer.id] }),
+    (p, assign) => ({
+      ...p,
+      assignees: assign
+        ? [...p.assignees.filter((a) => a.id !== p.viewer.id), { ...p.viewer, isBot: false }]
+        : p.assignees.filter((a) => a.id !== p.viewer.id),
+    }),
+  );
+}
+
+/** Adds `label` to the pull request (`add`), or removes it. */
+export function useToggleLabel(pull: PullDetail) {
+  return useChange(
+    pull,
+    ({ label, add }: { label: Required<Label>; add: boolean }) => githubMutation(add ? "addLabels" : "removeLabels", { id: pull.id, labels: [label.id] }),
+    (p, { label, add }) => ({
+      ...p,
+      labels: add ? [...p.labels.filter((l) => l.id !== label.id), label].sort((a, b) => a.name.localeCompare(b.name)) : p.labels.filter((l) => l.id !== label.id),
+    }),
+  );
+}
+
+/** What can be done to a pull request from its header. */
+export type PullAction = "markReady" | "convertToDraft" | "close" | "reopen" | "updateMerge" | "updateRebase";
+
+export function usePullAction(pull: PullDetail) {
+  return useChange(
+    pull,
+    (action: PullAction) =>
+      action === "updateMerge" || action === "updateRebase"
+        ? githubMutation("updateBranch", { id: pull.id, method: action === "updateRebase" ? "REBASE" : "MERGE" })
+        : githubMutation(action, { id: pull.id }),
+    (p, action) => ({
+      ...p,
+      draft: action === "markReady" ? false : action === "convertToDraft" ? true : p.draft,
+      state: action === "close" ? "closed" : action === "reopen" ? "open" : p.state,
+      canUpdateBranch: action === "updateMerge" || action === "updateRebase" ? false : p.canUpdateBranch,
+    }),
+  );
+}
+
+/**
+ * Reruns failed GitHub Actions jobs: one, with the jobs that need it, or every failed job of the
+ * workflow runs they're in. They show as running once GitHub has them; it takes a few seconds to
+ * start them, so the pull request is fetched again a little later.
+ */
+export function useRerun(pull: PullDetail) {
+  const key = keys.detail(pull.repo, pull.number);
+  return useMutation({
+    mutationFn: async ({ checks, all }: { checks: Check[]; all: boolean }) => {
+      if (!all) return githubRerun(pull.repo, { job: checks[0].job! });
+      await Promise.all([...new Set(checks.map((c) => c.run!))].map((run) => githubRerun(pull.repo, { run })));
+    },
+    onSuccess: async (_done, { checks }) => {
+      const ids = new Set(checks.map((c) => c.id));
+      await queryClient.cancelQueries({ queryKey: key });
+      queryClient.setQueryData<PullDetail>(
+        key,
+        (p) => p && { ...p, checks: p.checks.map((c) => (ids.has(c.id) ? { ...c, status: "pending", startedAt: null, completedAt: null } : c)) },
+      );
+      setTimeout(() => {
+        queryClient.invalidateQueries({ queryKey: key });
+        queryClient.invalidateQueries({ queryKey: keys.lists });
+      }, 5_000);
+    },
+  });
+}
+
+/**
+ * Merges the pull request with `method` and the commit message shown (`message`; a rebase has
+ * none). Only the commit that's shown: GitHub refuses if something was pushed since. One in a
+ * stack merges with the open ones below it, through GitHub's asynchronous merge, as its GraphQL
+ * merge refuses stacks; `bypass` says to skip the rules the signed-in user may skip, which GraphQL
+ * does by itself.
+ */
+export function useMerge(pull: PullDetail) {
+  return useChange(
+    pull,
+    ({ method, message, bypass }: { method: MergeMethod; message: MergeMessage | null; bypass: boolean }) =>
+      pull.stack
+        ? mergeStacked(pull, method, message, bypass)
+        : githubMutation("merge", {
+            id: pull.id,
+            method,
+            head: pull.headCommit?.oid ?? "",
+            ...(message && { headline: message.title, body: message.body }),
+          }),
+    (p) => ({ ...p, state: "merged" }),
+  );
+}
+
+/** How long a stack's merge is waited for, and how often it's asked about meanwhile. */
+const MERGE_WAIT = 2 * 60_000;
+const MERGE_POLL = 1_500;
+
+/**
+ * Merges a pull request of a stack, and the open ones below it, and waits until GitHub has. With
+ * layers below, each merges with the message GitHub suggests for it: one message can't be theirs.
+ */
+async function mergeStacked(pull: PullDetail, method: MergeMethod, message: MergeMessage | null, bypass: boolean) {
+  const alone = stackBelow(pull).length === 0;
+  let result: MergeAsyncResult = await githubMergeAsync(pull.repo, pull.number, {
+    merge_method: method.toLowerCase() as "merge" | "squash" | "rebase",
+    // Directly, as Piccolo's other merges: a merge queue would only take it in.
+    merge_action: "direct_merge",
+    sha: pull.headCommit?.oid,
+    bypass_rules: bypass,
+    ...(alone && message && { commit_title: message.title, commit_message: message.body }),
+  });
+  const uuid = result.details.uuid;
+  const until = Date.now() + MERGE_WAIT;
+  while (result.status === "pending" && uuid) {
+    if (Date.now() > until) throw new Error("GitHub is still merging it");
+    await new Promise((resolve) => setTimeout(resolve, MERGE_POLL));
+    result = await githubRest<MergeAsyncResult>(`repos/${pull.repo}/pulls/${pull.number}/merge-async/${uuid}`);
+  }
+  // The other layers merged, or now stand on the base branch.
+  queryClient.invalidateQueries({ queryKey: ["detail", pull.repo] });
+  if (result.status === "failed") throw new Error(result.details.message || "GitHub couldn't merge it");
+}
+
+/** `pull` with the comment `id` changed by `change`, wherever it is: the conversation, a review, a thread. */
+function editComment(pull: PullDetail, id: string, change: <C extends Comment>(c: C) => C): PullDetail {
+  const edit = <C extends Comment>(c: C) => (c.id === id ? change(c) : c);
+  return {
+    ...pull,
+    comments: pull.comments.map(edit),
+    reviews: pull.reviews.map(edit),
+    threads: pull.threads.map((t) => ({ ...t, comments: t.comments.map(edit) })),
+  };
+}
+
+/** GitHub's reactions, in the order it lists them. */
+export const REACTION_ORDER: ReactionContent[] = ["THUMBS_UP", "THUMBS_DOWN", "LAUGH", "HOORAY", "CONFUSED", "HEART", "ROCKET", "EYES"];
+
+/** Reacts to a comment or review with `content` (`add`), or takes the reaction back. */
+export function useReact(pull: PullDetail) {
+  return useChange(
+    pull,
+    ({ subject, content, add }: { subject: string; content: ReactionContent; add: boolean }) =>
+      githubMutation(add ? "addReaction" : "removeReaction", { id: subject, content }),
+    (p, { subject, content, add }) =>
+      editComment(p, subject, (c) => {
+        const others = c.reactions.filter((r) => r.content !== content);
+        const count = (c.reactions.find((r) => r.content === content)?.count ?? 0) + (add ? 1 : -1);
+        const reactions = count > 0 ? [...others, { content, count, viewerHasReacted: add }] : others;
+        return { ...c, reactions: reactions.sort((a, b) => REACTION_ORDER.indexOf(a.content) - REACTION_ORDER.indexOf(b.content)) };
+      }),
+  );
+}
+
+/** Resolves a code thread (`resolve`), or unresolves it. */
+export function useResolveThread(pull: PullDetail) {
+  return useChange(
+    pull,
+    ({ thread, resolve }: { thread: string; resolve: boolean }) => githubMutation(resolve ? "resolveThread" : "unresolveThread", { thread }),
+    (p, { thread, resolve }) => ({
+      ...p,
+      threads: p.threads.map((t) => (t.id === thread ? { ...t, resolved: resolve, canResolve: !resolve, canUnresolve: resolve } : t)),
+    }),
+  );
+}
+
+/**
+ * Comments on the pull request, or replies in a code thread (`thread`). It isn't shown until GitHub
+ * has it: Piccolo can't render Markdown the way GitHub does. Settles once the pull request is
+ * fetched again with it.
+ */
+export function useComment(pull: PullDetail) {
+  const key = keys.detail(pull.repo, pull.number);
+  return useMutation({
+    mutationFn: ({ body, thread }: { body: string; thread?: string }) =>
+      thread ? githubMutation("replyToThread", { thread, body }) : githubMutation("comment", { id: pull.id, body }),
+    onSuccess: () => Promise.all([queryClient.invalidateQueries({ queryKey: key }), queryClient.invalidateQueries({ queryKey: keys.lists })]),
+  });
+}

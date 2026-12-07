@@ -1,5 +1,6 @@
 //! The native menu bar: Tauri's default menus plus "Check for Updates…" and "Settings…" (⌘,) in the
-//! app menu, and "Reload" (⌘R) and "Toggle Sidebar" (⌘S) in the View menu.
+//! app menu, and "Refresh Pull Requests" (⇧⌘R), "Reload" (⌘R) and "Toggle Sidebar" (⌘S) in the View
+//! menu.
 
 use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::{App, Emitter, Manager};
@@ -8,6 +9,8 @@ const SETTINGS_ID: &str = "settings";
 const RELOAD_ID: &str = "reload";
 /// Menu item id, and the event asking the UI to show or hide the worktree sidebar.
 const TOGGLE_SIDEBAR: &str = "toggle-sidebar";
+/// Menu item id, and the event asking the UI to read pull requests from GitHub again.
+const REFRESH_PULLS: &str = "refresh-pulls";
 /// Asks the UI to open its settings dialog.
 pub const OPEN_SETTINGS: &str = "open-settings";
 /// Menu item id, and the event asking the UI to check for a new version and say if there's none.
@@ -28,9 +31,10 @@ pub fn install(app: &App) -> tauri::Result<()> {
     for item in menu.items()? {
         if let MenuItemKind::Submenu(submenu) = item {
             if submenu.text()? == "View" {
+                let refresh = MenuItem::with_id(handle, REFRESH_PULLS, "Refresh Pull Requests", true, Some("CmdOrCtrl+Shift+R"))?;
                 let reload = MenuItem::with_id(handle, RELOAD_ID, "Reload", true, Some("CmdOrCtrl+R"))?;
                 let sidebar = MenuItem::with_id(handle, TOGGLE_SIDEBAR, "Toggle Sidebar", true, Some("CmdOrCtrl+S"))?;
-                submenu.insert_items(&[&reload, &sidebar, &PredefinedMenuItem::separator(handle)?], 0)?;
+                submenu.insert_items(&[&refresh, &reload, &sidebar, &PredefinedMenuItem::separator(handle)?], 0)?;
             }
         }
     }
@@ -41,6 +45,8 @@ pub fn install(app: &App) -> tauri::Result<()> {
             let _ = app.emit(OPEN_SETTINGS, ());
         } else if event.id() == CHECK_FOR_UPDATES {
             let _ = app.emit(CHECK_FOR_UPDATES, ());
+        } else if event.id() == REFRESH_PULLS {
+            let _ = app.emit(REFRESH_PULLS, ());
         } else if event.id() == TOGGLE_SIDEBAR {
             let _ = app.emit(TOGGLE_SIDEBAR, ());
         } else if event.id() == RELOAD_ID {

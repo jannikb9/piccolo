@@ -1,0 +1,18 @@
+{
+  "assign": "mutation($id: ID!, $users: [ID!]!) { addAssigneesToAssignable(input: { assignableId: $id, assigneeIds: $users }) { clientMutationId } }",
+  "unassign": "mutation($id: ID!, $users: [ID!]!) { removeAssigneesFromAssignable(input: { assignableId: $id, assigneeIds: $users }) { clientMutationId } }",
+  "addLabels": "mutation($id: ID!, $labels: [ID!]!) { addLabelsToLabelable(input: { labelableId: $id, labelIds: $labels }) { clientMutationId } }",
+  "removeLabels": "mutation($id: ID!, $labels: [ID!]!) { removeLabelsFromLabelable(input: { labelableId: $id, labelIds: $labels }) { clientMutationId } }",
+  "markReady": "mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { clientMutationId } }",
+  "convertToDraft": "mutation($id: ID!) { convertPullRequestToDraft(input: { pullRequestId: $id }) { clientMutationId } }",
+  "close": "mutation($id: ID!) { closePullRequest(input: { pullRequestId: $id }) { clientMutationId } }",
+  "reopen": "mutation($id: ID!) { reopenPullRequest(input: { pullRequestId: $id }) { clientMutationId } }",
+  "updateBranch": "mutation($id: ID!, $method: PullRequestBranchUpdateMethod!) { updatePullRequestBranch(input: { pullRequestId: $id, updateMethod: $method }) { clientMutationId } }",
+  "comment": "mutation($id: ID!, $body: String!) { addComment(input: { subjectId: $id, body: $body }) { clientMutationId } }",
+  "replyToThread": "mutation($thread: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $thread, body: $body }) { clientMutationId } }",
+  "resolveThread": "mutation($thread: ID!) { resolveReviewThread(input: { threadId: $thread }) { clientMutationId } }",
+  "unresolveThread": "mutation($thread: ID!) { unresolveReviewThread(input: { threadId: $thread }) { clientMutationId } }",
+  "addReaction": "mutation($id: ID!, $content: ReactionContent!) { addReaction(input: { subjectId: $id, content: $content }) { clientMutationId } }",
+  "removeReaction": "mutation($id: ID!, $content: ReactionContent!) { removeReaction(input: { subjectId: $id, content: $content }) { clientMutationId } }",
+  "merge": "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!, $headline: String, $body: String) { mergePullRequest(input: { pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head, commitHeadline: $headline, commitBody: $body }) { clientMutationId } }"
+}

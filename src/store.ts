@@ -11,6 +11,9 @@ type PathSet = Record<string, true>;
 /** What the panel beside the diff lists. */
 export type FileTab = "files" | "comments";
 
+/** What the sidebar lists: GitHub pull requests, or the worktrees of the added repositories. */
+export type SidebarTab = "pulls" | "worktrees";
+
 /** A comment being written, before it's saved. */
 export type Draft = { worktreeId: string; path: string; oldPath: string | null; range: LineRange; body: string };
 
@@ -26,6 +29,7 @@ export const panelCommentKey = (worktreeId: string) => `panel:${worktreeId}`;
 export const editKey = (messageId: number) => `edit:${messageId}`;
 
 type State = {
+  sidebarTab: SidebarTab;
   selectedWorktreeId: string | null;
   collapsedRepos: PathSet;
   /** File list sections the user opened or closed; others use `COLLAPSED_BY_DEFAULT`. */
@@ -71,6 +75,7 @@ type State = {
   /** Pasted screenshots of drafts, by draft key (see `replyKey` for replies). */
   draftImages: Record<string, DraftImage[]>;
 
+  setSidebarTab: (tab: SidebarTab) => void;
   selectWorktree: (id: string) => void;
   toggleRepo: (id: string) => void;
   setSectionCollapsed: (id: SectionId, collapsed: boolean) => void;
@@ -113,6 +118,7 @@ function toggle(set: PathSet | undefined, key: string, on: boolean): PathSet {
 export const useStore = create<State>()(
   persist(
     (set, get) => ({
+      sidebarTab: "worktrees",
       selectedWorktreeId: null,
       collapsedRepos: {},
       collapsedSections: {},
@@ -138,6 +144,7 @@ export const useStore = create<State>()(
       revealedThreads: {},
       draftImages: {},
 
+      setSidebarTab: (sidebarTab) => set({ sidebarTab }),
       selectWorktree: (id) => set({ selectedWorktreeId: id, activePath: null }),
       toggleRepo: (id) => set((s) => ({ collapsedRepos: toggle(s.collapsedRepos, id, !s.collapsedRepos[id]) })),
       setSectionCollapsed: (id, collapsed) => set((s) => ({ collapsedSections: { ...s.collapsedSections, [id]: collapsed } })),
@@ -243,6 +250,7 @@ export const useStore = create<State>()(
       },
       // Viewed state is kept in memory until it can be tied to file contents (milestone 4).
       partialize: (s) => ({
+        sidebarTab: s.sidebarTab,
         selectedWorktreeId: s.selectedWorktreeId,
         collapsedRepos: s.collapsedRepos,
         collapsedSections: s.collapsedSections,

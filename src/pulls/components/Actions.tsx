@@ -1,0 +1,437 @@
+import * as Popover from "@radix-ui/react-popover";
+import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, RefreshCcw, RotateCcw, Send } from "lucide-react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { mergeMessage, type MergeMessage } from "../lib/mergeMessage";
+import { useMerge, usePullAction, usePullCommits, type PullAction } from "../lib/queries";
+import { mergeability } from "../lib/stacks";
+import { blockedBy } from "../lib/status";
+import { useShortcut } from "../lib/shortcuts";
+import { cn, plural } from "../lib/utils";
+import type { MergeMethod, PullDetail, StackLayer } from "../types";
+import { Tooltip } from "./ui";
+
+const PENDING: Record<PullAction, string> = {
+  markReady: "Marking ready…",
+  convertToDraft: "Converting to draft…",
+  close: "Closing…",
+  reopen: "Reopening…",
+  updateMerge: "Updating branch…",
+  updateRebase: "Rebasing branch…",
+};
+
+const MERGE: Record<MergeMethod, { label: string; bypass: string; pending: string; detail: (pull: PullDetail) => string }> = {
+  MERGE: {
+    label: "Merge",
+    bypass: "Bypass and merge",
+    pending: "Merging…",
+    detail: (p) => `Merges its ${plural(p.commitCount, "commit")} into ${p.baseRef} with a merge commit.`,
+  },
+  SQUASH: {
+    label: "Squash and merge",
+    bypass: "Bypass and squash",
+    pending: "Squashing and merging…",
+    detail: (p) => `Squashes its ${plural(p.commitCount, "commit")} into one on ${p.baseRef}.`,
+  },
+  REBASE: {
+    label: "Rebase and merge",
+    bypass: "Bypass and rebase",
+    pending: "Rebasing and merging…",
+    detail: (p) => `Adds its ${plural(p.commitCount, "commit")} onto ${p.baseRef}, one by one.`,
+  },
+};
+
+/** "#1", "#1 and #2", "#1, #2 and #3". */
+const numbers = (layers: StackLayer[]) => {
+  const all = layers.map((l) => `#${l.number}`);
+  return all.length > 1 ? `${all.slice(0, -1).join(", ")} and ${all.at(-1)}` : all[0];
+};
+
+/**
+ * What merging does. In a stack, the open layers below (`below`) merge with it, from the bottom up,
+ * into the stack's base branch, each as GitHub would merge it alone.
+ */
+function mergeDetail(pull: PullDetail, method: MergeMethod, below: StackLayer[]): string {
+  if (below.length === 0 || !pull.stack) return MERGE[method].detail(pull);
+  const base = pull.stack.base;
+  const each = { MERGE: `each with a merge commit into ${base}`, SQUASH: `each squashed into one commit on ${base}`, REBASE: `each one's commits added onto ${base}` }[method];
+  return `Merges ${numbers(below)} below it too, from the bottom up: ${each}.`;
+}
+
+/** The branch a merge lands on: a stack's base when layers below merge with it. */
+const mergeTarget = (pull: PullDetail, below: StackLayer[]) => (below.length > 0 && pull.stack ? pull.stack.base : pull.baseRef);
+
+/**
+ * What GitHub's pull request page offers: mark it ready for review (or back to a draft), update its
+ * branch with the base, merge it, close or reopen it. Shown only where GitHub lets the signed-in
+ * user do it.
+ */
+export function Actions({ pull }: { pull: PullDetail }) {
+  const action = usePullAction(pull);
+  const merge = useMerge(pull);
+  const run = (a: PullAction) => action.mutate(a);
+  const open = pull.state === "open";
+  const busy = action.isPending || merge.isPending;
+  const error = action.error ?? merge.error;
+  const pending = action.isPending ? PENDING[action.variables] : merge.isPending ? MERGE[merge.variables.method].pending : null;
+  const canReady = open && pull.draft && pull.canEdit;
+  const canReopen = pull.state === "closed" && pull.canEdit;
+  const { canMerge, canBypass, below } = mergeability(pull);
+  const mergeButton = (canMerge || canBypass) && (
+    <MergeButton
+      key={pull.id}
+      pull={pull}
+      below={below}
+      bypass={canBypass}
+      disabled={busy}
+      onMerge={(method, message) => merge.mutate({ method, message, bypass: canBypass })}
+    />
+  );
+  useShortcut("u", () => run("updateMerge"), open && pull.canUpdateBranch && !busy);
+  useShortcut("r", () => run(canReady ? "markReady" : "reopen"), (canReady || canReopen) && !busy);
+  return (
+    <span className="flex items-center gap-1.5">
+      {error && (
+        <Tooltip label={error.message ?? String(error)}>
+          <span className="flex max-w-60 items-center gap-1 truncate text-[12px] text-del">
+            <CircleAlert size={13} className="shrink-0" />
+            <span className="truncate">{error.message ?? String(error)}</span>
+          </span>
+        </Tooltip>
+      )}
+      {pending && (
+        <span className="flex items-center gap-1.5 text-[12px] text-fg-subtle">
+          <LoaderCircle size={13} className="animate-spin" />
+          {pending}
+        </span>
+      )}
+      {/* A bypass is the secondary way, left of Update branch; a merge GitHub allows is the main one, on the right. */}
+      {canBypass && mergeButton}
+      {open && pull.canUpdateBranch && <UpdateBranch disabled={busy} onUpdate={run} />}
+      {!canBypass && mergeButton}
+      {canReady && (
+        <Tooltip label="Mark it ready for review · R">
+          <HeaderButton disabled={busy} onClick={() => run("markReady")} className="border-primary/60 text-add hover:bg-add-bg">
+            <Send size={13} />
+            Ready for review
+          </HeaderButton>
+        </Tooltip>
+      )}
+      {canReopen && (
+        <Tooltip label="Reopen it · R">
+          <HeaderButton disabled={busy} onClick={() => run("reopen")}>
+            <RotateCcw size={13} />
+            Reopen
+          </HeaderButton>
+        </Tooltip>
+      )}
+      {open && pull.canEdit && <MoreMenu pull={pull} disabled={busy} onRun={run} />}
+    </span>
+  );
+}
+
+function HeaderButton({ children, className, ...props }: { children: ReactNode; className?: string } & ComponentProps<"button">) {
+  return (
+    <button
+      type="button"
+      className={cn(
+        "inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[12.5px] font-medium text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Green for a merge GitHub allows; a red outline for one that bypasses its rules. */
+const mergeColors = (bypass: boolean) => (bypass ? "border border-del text-del hover:bg-bad-soft" : "bg-primary text-primary-fg hover:bg-primary-hover");
+
+/**
+ * GitHub's merge button: the way the signed-in user last merged, or another from its menu. It
+ * opens a dialog to confirm, with the commit message it will write. Where GitHub's rules block it
+ * but the signed-in user may bypass them (`bypass`), it's outlined in red and says what it skips;
+ * GitHub merges without them for those allowed.
+ */
+function MergeButton({
+  pull,
+  below,
+  bypass,
+  disabled,
+  onMerge,
+}: {
+  pull: PullDetail;
+  /** The open layers of its stack below it, which merge with it. */
+  below: StackLayer[];
+  bypass: boolean;
+  disabled: boolean;
+  onMerge: (method: MergeMethod, message: MergeMessage | null) => void;
+}) {
+  const [method, setMethod] = useState(pull.mergeMethods[0]);
+  const [menu, setMenu] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const colors = bypass ? "border border-del text-del" : "bg-primary text-primary-fg";
+  const hover = bypass ? "hover:bg-bad-soft" : "hover:bg-primary-hover";
+  return (
+    <span className={cn("inline-flex h-7 shrink-0 items-stretch overflow-hidden rounded-md", colors)}>
+      <Tooltip label={bypass ? `Skips what GitHub requires (${blockedBy(pull).toLowerCase()}). ${mergeDetail(pull, method, below)}` : mergeDetail(pull, method, below)}>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => setConfirming(true)}
+          className={cn("flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium whitespace-nowrap disabled:opacity-50", hover)}
+        >
+          <GitMerge size={13} />
+          {bypass ? MERGE[method].bypass : MERGE[method].label}
+        </button>
+      </Tooltip>
+      {pull.mergeMethods.length > 1 && (
+        <Popover.Root open={menu} onOpenChange={setMenu}>
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              aria-label="Ways to merge"
+              disabled={disabled}
+              className={cn("flex w-6 items-center justify-center border-l disabled:opacity-50", bypass ? "border-del/50" : "border-black/20", hover)}
+            >
+              <ChevronDown size={13} />
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content align="end" sideOffset={6} className="z-50 w-72 rounded-lg border border-border bg-bg-raised p-1 shadow-xl shadow-black/30">
+              {pull.mergeMethods.map((m) => (
+                <MenuItem
+                  key={m}
+                  title={MERGE[m].label}
+                  detail={mergeDetail(pull, m, below)}
+                  icon={m === method ? <Check size={14} /> : <span className="block size-3.5" />}
+                  onClick={() => {
+                    setMenu(false);
+                    setMethod(m);
+                  }}
+                />
+              ))}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
+      )}
+      {confirming && (
+        <MergeDialog pull={pull} below={below} method={method} bypass={bypass} onClose={() => setConfirming(false)} onConfirm={(message) => onMerge(method, message)} />
+      )}
+    </span>
+  );
+}
+
+/**
+ * Asks before merging, as GitHub does, showing the commit message it will write: the one GitHub
+ * would suggest, not to be edited. A rebase writes none, so its commits are listed instead. With
+ * layers of its stack below it, the pull requests that merge are listed: each gets the message
+ * GitHub suggests for it.
+ */
+function MergeDialog({
+  pull,
+  below,
+  method,
+  bypass,
+  onClose,
+  onConfirm,
+}: {
+  pull: PullDetail;
+  below: StackLayer[];
+  method: MergeMethod;
+  bypass: boolean;
+  onClose: () => void;
+  onConfirm: (message: MergeMessage | null) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!dialog.current?.open) dialog.current?.showModal();
+  }, []);
+  const stacked = below.length > 0;
+  // With layers below, GitHub writes each one's message: there's none to show.
+  const commits = usePullCommits(pull, !stacked);
+  const message = commits.data && !stacked ? mergeMessage(pull, commits.data, method) : null;
+  const close = () => dialog.current?.close();
+  const verb = bypass ? MERGE[method].bypass : MERGE[method].label;
+  return (
+    <dialog
+      ref={dialog}
+      onClose={onClose}
+      // A click on the backdrop lands on the dialog itself.
+      onClick={(e) => e.target === dialog.current && close()}
+      className="m-auto w-[min(600px,calc(100vw-32px))] overflow-hidden rounded-xl border border-border bg-bg-raised p-0 text-fg shadow-2xl shadow-black/40 backdrop:bg-black/50"
+    >
+      <div className="space-y-3 p-4">
+        <div className="space-y-1">
+          <h2 className="text-[15px] font-semibold">
+            {verb} #{pull.number} into {mergeTarget(pull, below)}?
+          </h2>
+          <p className="text-[12.5px] text-fg-subtle">{mergeDetail(pull, method, below)} It can't be undone.</p>
+        </div>
+        {stacked ? (
+          <div>
+            <p className="mb-1.5 text-[11.5px] font-semibold tracking-wide text-fg-subtle uppercase">Pull requests, in the order they merge</p>
+            <ol className="max-h-72 overflow-auto rounded-md border border-border-subtle bg-bg-inset px-3 py-2 text-[12.5px] leading-[20px] text-fg-muted">
+              {[...below, { number: pull.number, title: pull.title }].map((l) => (
+                <li key={l.number} className="truncate">
+                  <span className="text-fg-faint">#{l.number}</span> {l.title}
+                </li>
+              ))}
+            </ol>
+            <p className="mt-1.5 text-[12px] text-fg-faint">Each with the commit message GitHub suggests for it.</p>
+          </div>
+        ) : (
+          <div>
+            <p className="mb-1.5 text-[11.5px] font-semibold tracking-wide text-fg-subtle uppercase">{method === "REBASE" ? "Commits" : "Commit message"}</p>
+            <div className="overflow-hidden rounded-md border border-border-subtle bg-bg-inset">
+              {commits.isPending ? (
+                <p className="flex items-center gap-2 px-3 py-2.5 text-[12px] text-fg-faint">
+                  <LoaderCircle size={12} className="animate-spin" /> Reading its commits…
+                </p>
+              ) : commits.isError ? (
+                <p className="px-3 py-2.5 text-[12px] text-del">Couldn't read its commits: {commits.error.message}</p>
+              ) : message ? (
+                <>
+                  <p className="selectable border-b border-border-subtle px-3 py-2 font-mono text-[12.5px] font-semibold text-fg">{message.title}</p>
+                  <pre className="selectable max-h-72 overflow-auto px-3 py-2 font-mono text-[12px] leading-[18px] break-words whitespace-pre-wrap text-fg-muted">
+                    {message.body || <span className="font-sans text-fg-faint italic">No description</span>}
+                  </pre>
+                </>
+              ) : (
+                <ul className="max-h-72 overflow-auto px-3 py-2 font-mono text-[12px] leading-[18px] text-fg-muted">
+                  {commits.data.map((c) => (
+                    <li key={c.oid} className="truncate">
+                      {c.headline}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+      <footer className="flex justify-end gap-2 border-t border-border-subtle px-4 py-3">
+        <HeaderButton onClick={close}>Cancel</HeaderButton>
+        <button
+          type="button"
+          disabled={!stacked && !commits.data}
+          onClick={() => {
+            onConfirm(message);
+            close();
+          }}
+          className={cn("inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium disabled:opacity-50", mergeColors(bypass))}
+        >
+          <GitMerge size={13} />
+          {verb}
+        </button>
+      </footer>
+    </dialog>
+  );
+}
+
+/** GitHub's "Update branch": a merge commit by default, or a rebase from its menu. */
+function UpdateBranch({ disabled, onUpdate }: { disabled: boolean; onUpdate: (a: PullAction) => void }) {
+  const [open, setOpen] = useState(false);
+  useShortcut("U", () => setOpen((o) => !o), !disabled);
+  return (
+    <span className="inline-flex h-7 shrink-0 items-stretch overflow-hidden rounded-md border border-border">
+      <Tooltip label="Merge the base branch into this one · U">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => onUpdate("updateMerge")}
+          className="flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium whitespace-nowrap text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50"
+        >
+          <RefreshCcw size={13} />
+          Update branch
+        </button>
+      </Tooltip>
+      <Popover.Root open={open} onOpenChange={setOpen}>
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            aria-label="Ways to update (⇧U)"
+            disabled={disabled}
+            className="flex w-6 items-center justify-center border-l border-border text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-50"
+          >
+            <ChevronDown size={13} />
+          </button>
+        </Popover.Trigger>
+        <Popover.Portal>
+          <Popover.Content align="end" sideOffset={6} className="z-50 w-72 rounded-lg border border-border bg-bg-raised p-1 shadow-xl shadow-black/30">
+            <MenuItem
+              title="Update with merge commit"
+              detail="Merges the base branch into this one."
+              onClick={() => {
+                setOpen(false);
+                onUpdate("updateMerge");
+              }}
+            />
+            <MenuItem
+              title="Update with rebase"
+              detail="Replays this branch's commits on the base. Rewrites history: anyone with the branch checked out must reset it."
+              onClick={() => {
+                setOpen(false);
+                onUpdate("updateRebase");
+              }}
+            />
+          </Popover.Content>
+        </Popover.Portal>
+      </Popover.Root>
+    </span>
+  );
+}
+
+function MenuItem({ title, detail, icon, danger, onClick }: { title: string; detail?: string; icon?: ReactNode; danger?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-bg-hover">
+      {icon && <span className={cn("mt-0.5 shrink-0", danger ? "text-del" : "text-fg-subtle")}>{icon}</span>}
+      <span>
+        <span className={cn("block text-[12.5px] font-medium", danger ? "text-del" : "text-fg-muted")}>{title}</span>
+        {detail && <span className="block text-[11.5px] text-fg-faint">{detail}</span>}
+      </span>
+    </button>
+  );
+}
+
+/** Less frequent changes: back to a draft, and closing, which asks to be clicked twice. */
+function MoreMenu({ pull, disabled, onRun }: { pull: PullDetail; disabled: boolean; onRun: (a: PullAction) => void }) {
+  const [open, setOpen] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
+  useEffect(() => {
+    if (!open) setConfirmClose(false);
+  }, [open]);
+  const run = (a: PullAction) => {
+    setOpen(false);
+    onRun(a);
+  };
+  useShortcut("m", () => setOpen((o) => !o), !disabled);
+  return (
+    <Popover.Root open={open} onOpenChange={setOpen}>
+      <Tooltip label="More · M">
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            aria-label="More"
+            disabled={disabled}
+            className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-50 data-[state=open]:bg-bg-active"
+          >
+            <Ellipsis size={15} />
+          </button>
+        </Popover.Trigger>
+      </Tooltip>
+      <Popover.Portal>
+        <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-lg border border-border bg-bg-raised p-1 shadow-xl shadow-black/30">
+          {!pull.draft && <MenuItem title="Convert to draft" detail="Not ready for review yet." icon={<GitPullRequestDraft size={14} />} onClick={() => run("convertToDraft")} />}
+          <MenuItem
+            title={confirmClose ? "Click again to close it" : "Close pull request"}
+            detail={confirmClose ? `Closes #${pull.number} without merging. It can be reopened.` : "Without merging."}
+            icon={<GitPullRequestClosed size={14} />}
+            danger
+            onClick={() => (confirmClose ? run("close") : setConfirmClose(true))}
+          />
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}

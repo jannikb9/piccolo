@@ -1,15 +1,19 @@
 import { useWorkerPool } from "@pierre/diffs/react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Group, Panel, Separator, useDefaultLayout, useGroupRef, type PanelSize } from "react-resizable-panels";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FilePanel } from "./components/FilePanel";
 import { PullLinks } from "./components/PullLinks";
+import { PullsBackground } from "./pulls";
+
+/** The pull request view, loaded when the Pull requests tab first shows: most of its code is its own. */
+const PullsMain = lazy(() => import("./pulls/Main"));
 import type { DiffViewHandle } from "./components/DiffView";
 import { ReviewPane, Welcome } from "./components/ReviewPane";
 import { SettingsDialog } from "./components/SettingsDialog";
-import { Sidebar } from "./components/Sidebar";
+import { Sidebar, SidebarToggle } from "./components/Sidebar";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { WorktrunkDialog } from "./components/WorktrunkDialog";
 import { shikiThemes } from "./lib/codeThemes";
@@ -23,6 +27,69 @@ import type { GeneralThread, Thread, Worktree } from "./types";
 export default function App() {
   useLiveGitData();
   useCodeThemeSync();
+  const tab = useStore((s) => s.sidebarTab);
+  return (
+    <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={200}>
+      {tab === "pulls" ? <PullsLayout /> : <WorktreesLayout />}
+      <SettingsDialog />
+      <UpdateDialog />
+      <WorktrunkDialog />
+      <PullLinks />
+      <PullsBackground />
+    </TooltipPrimitive.Provider>
+  );
+}
+
+/** The Pull requests tab: the sidebar, and the pull request picked in it. */
+function PullsLayout() {
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "pulls-layout", storage: localStorage });
+  const sidebar = useSidebarCollapse("pull");
+  return (
+    <Group groupRef={sidebar.groupRef} orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
+      <SidebarPanel sidebar={sidebar} selectedId={null} shortcuts={noShortcuts} />
+      <ResizeHandle />
+      <Panel id="pull" minSize={500}>
+        <ErrorBoundary what="the pull request">
+          <Suspense fallback={<div data-tauri-drag-region className="h-full bg-bg" />}>
+            <PullsMain leading={sidebar.collapsed ? <SidebarToggle collapsed onToggle={sidebar.toggle} /> : undefined} />
+          </Suspense>
+        </ErrorBoundary>
+      </Panel>
+    </Group>
+  );
+}
+
+const noShortcuts = new Map<string, number>();
+
+/** The sidebar's panel, on either tab. */
+function SidebarPanel({
+  sidebar,
+  selectedId,
+  shortcuts,
+}: {
+  sidebar: ReturnType<typeof useSidebarCollapse>;
+  selectedId: string | null;
+  shortcuts: Map<string, number>;
+}) {
+  return (
+    <Panel
+      id="sidebar"
+      collapsible
+      onResize={sidebar.onResize}
+      defaultSize={248}
+      minSize={200}
+      maxSize={420}
+      groupResizeBehavior="preserve-pixel-size"
+    >
+      <ErrorBoundary what="the sidebar">
+        <Sidebar selectedId={selectedId} shortcuts={shortcuts} onToggle={sidebar.toggle} />
+      </ErrorBoundary>
+    </Panel>
+  );
+}
+
+/** The Worktrees tab: the sidebar, the changed files and the diff of the worktree picked. */
+function WorktreesLayout() {
   const repos = useRepos();
   const selectedId = useStore((s) => s.selectedWorktreeId);
   const collapsedRepos = useStore((s) => s.collapsedRepos);
@@ -74,7 +141,7 @@ export default function App() {
   const viewedCount = files.filter((f) => viewed?.[f.path]).length;
 
   const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "main-layout", storage: localStorage });
-  const sidebar = useSidebarCollapse();
+  const sidebar = useSidebarCollapse("files");
 
   const jumpTo = (path: string) => {
     pinActivePath(path);
@@ -82,68 +149,50 @@ export default function App() {
   };
 
   return (
-    <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={200}>
-      <Group
-        groupRef={sidebar.groupRef}
-        orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
-        <Panel
-          id="sidebar"
-          collapsible
-          onResize={sidebar.onResize}
-          defaultSize={248}
-          minSize={200}
-          maxSize={420}
-          groupResizeBehavior="preserve-pixel-size"
-        >
-          <ErrorBoundary what="the sidebar">
-            <Sidebar selectedId={worktree?.id ?? null} shortcuts={shortcuts} onToggle={sidebar.toggle} />
-          </ErrorBoundary>
-        </Panel>
-        <ResizeHandle />
-        <Panel id="files" defaultSize={272} minSize={220} maxSize={520} groupResizeBehavior="preserve-pixel-size">
-          <ErrorBoundary what="the file list" resetKey={worktree?.id}>
-            <FilePanel
-              worktree={worktree}
-              worktreeId={worktree?.id ?? ""}
-              sections={sections}
-              fileCount={files.length}
-              viewedCount={viewedCount}
-              commentCounts={commentCounts}
+    <Group
+      groupRef={sidebar.groupRef}
+      orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
+      <SidebarPanel sidebar={sidebar} selectedId={worktree?.id ?? null} shortcuts={shortcuts} />
+      <ResizeHandle />
+      <Panel id="files" defaultSize={272} minSize={220} maxSize={520} groupResizeBehavior="preserve-pixel-size">
+        <ErrorBoundary what="the file list" resetKey={worktree?.id}>
+          <FilePanel
+            worktree={worktree}
+            worktreeId={worktree?.id ?? ""}
+            sections={sections}
+            fileCount={files.length}
+            viewedCount={viewedCount}
+            commentCounts={commentCounts}
+            threads={threads}
+            generalThreads={generalThreads}
+            loading={!!worktree && filesQuery.isPending}
+            onSelect={jumpTo}
+            sidebarCollapsed={sidebar.collapsed}
+            onToggleSidebar={sidebar.toggle}
+          />
+        </ErrorBoundary>
+      </Panel>
+      <ResizeHandle />
+      <Panel id="diff" minSize={400}>
+        <ErrorBoundary what="the diff" resetKey={worktree?.id}>
+          {selection ? (
+            <ReviewPane
+              repo={selection.repo}
+              worktree={selection.worktree}
+              scope={scope}
+              files={files}
+              filesQuery={filesQuery}
+              patchQuery={patchQuery}
               threads={threads}
               generalThreads={generalThreads}
-              loading={!!worktree && filesQuery.isPending}
-              onSelect={jumpTo}
-              sidebarCollapsed={sidebar.collapsed}
-              onToggleSidebar={sidebar.toggle}
+              viewRef={viewRef}
             />
-          </ErrorBoundary>
-        </Panel>
-        <ResizeHandle />
-        <Panel id="diff" minSize={400}>
-          <ErrorBoundary what="the diff" resetKey={worktree?.id}>
-            {selection ? (
-              <ReviewPane
-                repo={selection.repo}
-                worktree={selection.worktree}
-                scope={scope}
-                files={files}
-                filesQuery={filesQuery}
-                patchQuery={patchQuery}
-                threads={threads}
-                generalThreads={generalThreads}
-                viewRef={viewRef}
-              />
-            ) : (
-              <Welcome loading={repos.isPending} />
-            )}
-          </ErrorBoundary>
-        </Panel>
-      </Group>
-      <SettingsDialog />
-      <UpdateDialog />
-      <WorktrunkDialog />
-      <PullLinks />
-    </TooltipPrimitive.Provider>
+          ) : (
+            <Welcome loading={repos.isPending} />
+          )}
+        </ErrorBoundary>
+      </Panel>
+    </Group>
   );
 }
 
@@ -151,7 +200,7 @@ export default function App() {
  * The worktree sidebar can be hidden with its titlebar button, View > Toggle Sidebar (⌘S), or by
  * dragging its edge past the minimum width. Whether it's hidden is saved with the panel layout.
  */
-function useSidebarCollapse() {
+function useSidebarCollapse(beside: "files" | "pull") {
   const groupRef = useGroupRef();
   const [collapsed, setCollapsed] = useState(false);
   /** The sidebar's width (% of the window) before it was hidden. */
@@ -160,16 +209,19 @@ function useSidebarCollapse() {
     setCollapsed(size.inPixels === 0);
     if (size.inPixels > 0) lastSize.current = size.asPercentage;
   }, []);
-  // Hiding gives the width to the diff, not the file list next to it, and showing takes it back.
+  // Hiding gives the width to the diff (or the pull request), not the file list next to it, and
+  // showing takes it back.
   const toggle = useCallback(() => {
     const group = groupRef.current;
     if (!group) return;
-    const { sidebar, files, diff } = group.getLayout();
+    const layout = group.getLayout();
+    const { sidebar } = layout;
     const size = sidebar > 0 ? 0 : (lastSize.current ?? (248 / window.innerWidth) * 100);
     // The file list's header makes room for the traffic lights in the same frame it moves under them.
     flushSync(() => setCollapsed(size === 0));
-    group.setLayout({ sidebar: size, files, diff: diff + sidebar - size });
-  }, [groupRef]);
+    const widest = beside === "files" ? "diff" : "pull";
+    group.setLayout({ ...layout, sidebar: size, [widest]: layout[widest] + sidebar - size });
+  }, [groupRef, beside]);
   useEffect(() => onToggleSidebar(toggle), [toggle]);
   return { groupRef, collapsed, onResize, toggle };
 }

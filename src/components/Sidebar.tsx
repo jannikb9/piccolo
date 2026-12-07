@@ -49,7 +49,8 @@ import {
   useSessions,
 } from "../lib/queries";
 import { agentLabel, cn, timeAgo } from "../lib/utils";
-import { sortWorktrees, useDiffOptions, useStore } from "../store";
+import { sortWorktrees, useDiffOptions, useStore, type SidebarTab } from "../store";
+import { PullsSidebar, PullsSidebarButtons } from "../pulls";
 import type { Repo, Worktree } from "../types";
 import { AgentIcon } from "./AgentIcon";
 import { BranchPicker } from "./BranchPicker";
@@ -74,19 +75,68 @@ export function Sidebar({
   shortcuts: Map<string, number>;
   onToggle: () => void;
 }) {
-  const repos = useRepos();
+  const tab = useStore((s) => s.sidebarTab);
   const addRepo = useAddRepo();
 
   return (
     <aside className="sidebar-surface flex h-full flex-col">
       {/* Titlebar area: the macOS traffic lights sit in the top-left of this strip. */}
       <div data-tauri-drag-region className="flex h-13 shrink-0 items-center justify-end gap-1 px-3">
-        <IconButton label="Add repository" onClick={() => addRepo.mutate()} disabled={addRepo.isPending}>
-          <Plus className="size-4" />
-        </IconButton>
+        {tab === "pulls" ? (
+          <PullsSidebarButtons />
+        ) : (
+          <IconButton label="Add repository" onClick={() => addRepo.mutate()} disabled={addRepo.isPending}>
+            <Plus className="size-4" />
+          </IconButton>
+        )}
         <SidebarToggle collapsed={false} onToggle={onToggle} />
       </div>
+      <SidebarTabs />
+      {tab === "pulls" ? <PullsSidebar /> : <Worktrees selectedId={selectedId} shortcuts={shortcuts} addRepo={addRepo} />}
+    </aside>
+  );
+}
 
+const sidebarTabs: { value: SidebarTab; label: string }[] = [
+  { value: "pulls", label: "Pull requests" },
+  { value: "worktrees", label: "Worktrees" },
+];
+
+/** Pull requests on GitHub, or the worktrees of the added repositories. */
+function SidebarTabs() {
+  const tab = useStore((s) => s.sidebarTab);
+  const setTab = useStore((s) => s.setSidebarTab);
+  return (
+    <div role="tablist" className="mx-3 mb-2 grid shrink-0 grid-cols-2 gap-0.5 rounded-md bg-bg p-0.5 ring-1 ring-border">
+      {sidebarTabs.map(({ value, label }) => (
+        <button
+          key={value}
+          type="button"
+          role="tab"
+          aria-selected={tab === value}
+          onClick={() => setTab(value)}
+          className="flex h-6 items-center justify-center rounded text-[12px] font-medium text-fg-muted outline-none transition-colors hover:text-fg aria-selected:bg-bg-active aria-selected:text-fg aria-selected:shadow-sm aria-selected:shadow-black/20"
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The added repositories and their worktrees. */
+function Worktrees({
+  selectedId,
+  shortcuts,
+  addRepo,
+}: {
+  selectedId: string | null;
+  shortcuts: Map<string, number>;
+  addRepo: ReturnType<typeof useAddRepo>;
+}) {
+  const repos = useRepos();
+  return (
+    <>
       {addRepo.error && (
         <div className="mx-2 mb-2 flex items-start gap-2 rounded-md border border-del/30 bg-del-bg px-2.5 py-2 text-[12px] text-fg-muted">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-del" />
@@ -116,7 +166,7 @@ export function Sidebar({
           repos.data && <RepoList repos={repos.data} selectedId={selectedId} shortcuts={shortcuts} />
         )}
       </nav>
-    </aside>
+    </>
   );
 }
 

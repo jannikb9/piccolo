@@ -52,6 +52,14 @@
   --hunk-fg: #9198a1;
 
   --ring: rgb(68 147 248 / 0.6);
+
+  /* Pull requests: what's new since you last looked (orange), and checks' states. */
+  --news: #f0883e;
+  --news-soft: rgb(240 136 62 / 0.14);
+  --warn: #d29922;
+  --warn-soft: rgb(210 153 34 / 0.15);
+  --ok-soft: rgb(46 160 67 / 0.15);
+  --bad-soft: rgb(248 81 73 / 0.12);
 }
 
 @media (prefers-color-scheme: light) {
@@ -99,6 +107,13 @@
     --hunk-fg: #59636e;
 
     --ring: rgb(9 105 218 / 0.5);
+
+    --news: #bc4c00;
+    --news-soft: rgb(188 76 0 / 0.1);
+    --warn: #9a6700;
+    --warn-soft: #fff8c5;
+    --ok-soft: #dafbe1;
+    --bad-soft: #ffebe9;
   }
 }
 
@@ -138,6 +153,12 @@
   --color-hunk-bg: var(--hunk-bg);
   --color-hunk-fg: var(--hunk-fg);
   --color-ring: var(--ring);
+  --color-news: var(--news);
+  --color-news-soft: var(--news-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-ok-soft: var(--ok-soft);
+  --color-bad-soft: var(--bad-soft);
 }
 
 @layer base {
@@ -351,5 +372,20 @@
   }
   .markdown.ProseMirror .tableWrapper table {
     margin: 0;
+  }
+
+  /* Folded sections in pull request descriptions and comments. */
+  .markdown details {
+    margin: 0 0 8px;
+  }
+  .markdown summary {
+    cursor: pointer;
+    color: var(--fg-subtle);
+  }
+  .markdown summary:hover {
+    color: var(--fg);
+  }
+  .markdown details[open] > summary {
+    margin-bottom: 6px;
   }
 }

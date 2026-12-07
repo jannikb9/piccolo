@@ -5,14 +5,26 @@ import { api, confirmAction, onPullLinks, pickRepoFolder, showError } from "../l
 import { keys } from "../lib/queries";
 import { useStore } from "../store";
 
+/** Pull requests asked for in the app (the Pull requests tab), waiting for `PullLinks` to open them. */
+const requested: string[] = [];
+let wake: (() => void) | null = null;
+
+/** Opens a GitHub pull request's branch in its worktree, as a `piccolo://pull` link does. */
+export function openPullInWorktree(url: string) {
+  requested.push(url);
+  wake?.();
+}
+
 /**
- * Opens pull requests from `piccolo://pull?url=…` links that other apps open (see links.rs): the
- * worktree with the pull request's branch is selected, once it's fetched and checked out. Without
- * the repository in Piccolo, offers to add it.
+ * Opens pull requests from `piccolo://pull?url=…` links that other apps open (see links.rs), and
+ * from the Pull requests tab: the worktree with the pull request's branch is selected, once it's
+ * fetched and checked out, on the Worktrees tab. Without the repository in Piccolo, offers to add
+ * it.
  */
 export function PullLinks() {
   const client = useQueryClient();
   const selectWorktree = useStore((s) => s.selectWorktree);
+  const setSidebarTab = useStore((s) => s.setSidebarTab);
   /** `<owner>/<repo>#<number>` of the pull request being opened. */
   const [opening, setOpening] = useState<string | null>(null);
 
@@ -33,8 +45,11 @@ export function PullLinks() {
           await api.addRepo(folder);
           opened = await api.openPull(url);
         }
-        await client.invalidateQueries({ queryKey: keys.repos });
+        // Also while the worktrees aren't shown (from the Pull requests tab): the new worktree must
+        // be listed before it's selected, or the selection falls back to another one.
+        await client.invalidateQueries({ queryKey: keys.repos, refetchType: "all" });
         selectWorktree(opened.path);
+        setSidebarTab("worktrees");
       } catch (e) {
         await showError(`Couldn't open pull request ${repo}#${number}`, String(e));
       } finally {
@@ -45,13 +60,17 @@ export function PullLinks() {
     let queue = Promise.resolve();
     const take = () => {
       queue = queue.then(async () => {
-        for (const url of await api.takePullLinks()) await open(url);
+        for (const url of [...(await api.takePullLinks()), ...requested.splice(0)]) await open(url);
       });
     };
     const unlisten = onPullLinks(take);
+    wake = take;
     take();
-    return unlisten;
-  }, [client, selectWorktree]);
+    return () => {
+      wake = null;
+      unlisten();
+    };
+  }, [client, selectWorktree, setSidebarTab]);
 
   if (!opening) return null;
   return (

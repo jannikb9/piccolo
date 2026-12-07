@@ -2,6 +2,7 @@ pub mod cli;
 mod comments;
 mod context;
 mod git;
+mod github;
 mod imports;
 mod links;
 mod menu;
@@ -32,6 +33,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(PendingUpdate::default())
         .manage(links::PendingLinks::default())
         .setup(|app| {
@@ -93,6 +95,13 @@ pub fn run() {
             updates::install_update,
             worktrunk::worktrunk_status,
             worktrunk::install_worktrunk,
+            github::github_query,
+            github::github_mutation,
+            github::github_rest,
+            github::github_job_log,
+            github::github_rerun_job,
+            github::github_rerun_failed,
+            github::github_merge_async,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

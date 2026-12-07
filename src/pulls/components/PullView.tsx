@@ -1,0 +1,405 @@
+import {
+  ArrowLeft,
+  ChevronRight,
+  Link,
+  EyeOff,
+  Undo2,
+  X,
+  FileDiff,
+  MessageSquare,
+  GitBranch,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
+  Layers,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { openLink } from "../lib/api";
+import { removePull, usePullDetail, usePullLists } from "../lib/queries";
+import { useShortcut } from "../lib/shortcuts";
+import { summarizeChecks, summarizeMerge, summarizeReviews, summarizeThreads, toneText, type Tone } from "../lib/status";
+import { ago, cn, plural } from "../lib/utils";
+import { pullKey, useStore } from "../store";
+import type { PullDetail } from "../types";
+import { Checks } from "./Checks";
+import { Failures } from "./Failures";
+import { Bots, People, splitConversation } from "./Conversation";
+import { ConversationProvider } from "./Reply";
+import { Actions } from "./Actions";
+import { PeopleAndLabels } from "./Metadata";
+import { Html } from "./Html";
+import { Previews } from "./Previews";
+import { Files } from "./Files";
+import { StackMap } from "./StackMap";
+import { WorktreeButton } from "./WorktreeButton";
+import { Avatar, CopyButton, IconButton, scrollToSection, Skeleton, Tooltip } from "./ui";
+
+export function PullView({
+  repo,
+  number,
+  viewer,
+  leading,
+}: {
+  repo: string;
+  number: number;
+  viewer: string;
+  /** With the sidebar hidden, the button to show it again; the header then makes room for the traffic lights. */
+  leading?: ReactNode;
+}) {
+  const detail = usePullDetail(repo, number);
+  const seen = useStore((s) => s.seen);
+  const markSeen = useStore((s) => s.markSeen);
+  const dismissed = useStore((s) => (detail.data ? !!s.dismissed[detail.data.id] : false));
+  const dismiss = useStore((s) => s.dismiss);
+  const restore = useStore((s) => s.restore);
+  const pull = detail.data;
+  const url = pull?.url ?? `https://github.com/${repo}/pull/${number}`;
+  // Added by hand and on no other list: it's taken off the sidebar instead of dismissed.
+  const lists = usePullLists();
+  const key = pullKey({ repo, number });
+  const added = useStore((s) => s.added.includes(key));
+  const removable = added && !!pull && !!lists.data && ![...lists.data.mine, ...lists.data.reviewRequested, ...lists.data.involved].some((p) => p.id === pull.id);
+  const toggleDismissed = () => {
+    if (!pull) return;
+    if (removable) removePull(key);
+    else if (dismissed) restore(pull.id);
+    else dismiss(pull.id);
+  };
+  useShortcut("d", toggleDismissed, !!pull);
+  const [tab, setTab] = useState<Tab>("conversation");
+  const [commit, setCommit] = useState<string | null>(null);
+  useShortcut("f", () => setTab((t) => (t === "files" ? "conversation" : "files")), !!pull);
+  const previous = useStore((s) => s.previous);
+  const select = useStore((s) => s.select);
+
+  // What was new when it was opened stays marked while it's open; the next visit starts from here.
+  const [since, setSince] = useState<string | null>(null);
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pull) return;
+    if (opened.current !== pull.id) {
+      opened.current = pull.id;
+      setSince(seen[pull.id] ?? null);
+    }
+    markSeen(pull.id, pull.updatedAt);
+  }, [pull, seen, markSeen]);
+
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [repo, number, tab]);
+
+  return (
+    <main className="flex h-full min-w-0 flex-col bg-bg">
+      <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
+        {leading}
+        {previous && (
+          <IconButton label={`Back to ${previous.replace(/^[^/]+\//, "")}`} onClick={() => select(previous)} className="-ml-2">
+            <ArrowLeft size={14} />
+          </IconButton>
+        )}
+        <span className="pointer-events-none truncate text-[12.5px] text-fg-subtle">
+          {repo} <span className="text-fg-faint">#{number}</span>
+        </span>
+        <span className="ml-auto flex items-center gap-1">
+          {pull && <Actions pull={pull} />}
+          {pull && <span className="mx-1 h-4 w-px bg-border-subtle" />}
+          {pull && removable ? (
+            <IconButton label="Remove it from the list · D" onClick={toggleDismissed}>
+              <X size={14} />
+            </IconButton>
+          ) : (
+            pull && (
+              <IconButton label={dismissed ? "Restore: list it again · D" : "Dismiss: hide it from the list · D"} onClick={toggleDismissed}>
+                {dismissed ? <Undo2 size={14} /> : <EyeOff size={14} />}
+              </IconButton>
+            )
+          )}
+          {pull && <CopyButton text={pull.headRef} label={`Copy branch ${pull.headRef}`} icon={GitBranch} shortcut="b" />}
+          <CopyButton text={url} label="Copy link" icon={Link} shortcut="l" />
+          <WorktreeButton url={url} />
+          <IconButton label="Open on GitHub · O" onClick={() => openLink(url)}>
+            <GitHubMark />
+          </IconButton>
+        </span>
+      </header>
+      <div ref={scroller} data-scroller className="min-h-0 flex-1 overflow-y-auto">
+        {detail.isPending ? (
+          <DetailSkeleton />
+        ) : detail.isError ? (
+          <p className="selectable p-6 text-del">{String(detail.error.message ?? detail.error)}</p>
+        ) : (
+          <Detail pull={detail.data} since={since} viewer={viewer} tab={tab} onTab={setTab} commit={commit} onCommit={setCommit} />
+        )}
+      </div>
+    </main>
+  );
+}
+
+/** GitHub's mark (the Octocat), in the button's color. */
+function GitHubMark({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z" />
+    </svg>
+  );
+}
+
+type Tab = "conversation" | "files";
+
+function Detail({
+  pull,
+  since,
+  viewer,
+  tab,
+  onTab,
+  commit,
+  onCommit,
+}: {
+  pull: PullDetail;
+  since: string | null;
+  viewer: string;
+  tab: Tab;
+  onTab: (tab: Tab) => void;
+  commit: string | null;
+  onCommit: (oid: string | null) => void;
+}) {
+  const { people, bots } = useMemo(() => splitConversation(pull), [pull]);
+  /** The failure Failures shows, as `job:index`. */
+  const [failure, setFailure] = useState<string | null>(null);
+  const previewComments = useMemo(() => new Set(pull.previews.map((p) => p.commentId).filter((id): id is string => !!id)), [pull.previews]);
+  const tabs = (
+    <nav className="flex gap-1 border-b border-border-subtle">
+      <TabButton active={tab === "conversation"} onClick={() => onTab("conversation")} icon={<MessageSquare size={14} />} label="Conversation" />
+      <TabButton active={tab === "files"} onClick={() => onTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={pull.changedFiles} />
+    </nav>
+  );
+  if (tab === "files")
+    return (
+      <div className="mx-auto max-w-[1280px] px-6 pt-5 pb-16">
+        <div className="mb-3 space-y-4">
+          <Title pull={pull} />
+          {tabs}
+        </div>
+        <Files pull={pull} commit={commit} onCommit={onCommit} />
+      </div>
+    );
+  return (
+    <div className="mx-auto max-w-[1280px] space-y-6 px-6 pt-5 pb-16">
+      <div className="space-y-4">
+        <Title pull={pull} />
+        {tabs}
+      </div>
+      <Readiness pull={pull} />
+      {pull.stack && <StackMap pull={{ ...pull, stack: pull.stack }} />}
+      <Failures pull={pull} selected={failure} onSelect={setFailure} />
+      <Previews previews={pull.previews} />
+      {/* Keyed, so a comment being written doesn't carry over to another pull request. */}
+      <ConversationProvider key={pull.id} pull={pull}>
+        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-6">
+            <Description pull={pull} />
+            <People items={people} since={since} viewer={viewer} />
+          </div>
+          <div className="min-w-0 space-y-6">
+            <Checks
+              pull={pull}
+              onShowFailures={(job) => {
+                setFailure(`${job}:0`);
+                scrollToSection("failures");
+              }}
+            />
+            <Bots bots={bots} since={since} viewer={viewer} previewComments={previewComments} />
+          </div>
+        </div>
+      </ConversationProvider>
+    </div>
+  );
+}
+
+function TabButton({ active, onClick, icon, label, count }: { active: boolean; onClick: () => void; icon: ReactNode; label: string; count?: number }) {
+  return (
+    <Tooltip label={`${active ? label : `Show ${label.toLowerCase()}`} · F`}>
+      <button
+        type="button"
+        onClick={onClick}
+        className={cn(
+          "-mb-px flex h-9 items-center gap-2 border-b-2 px-3 text-[13px]",
+          active ? "border-news font-medium text-fg" : "border-transparent text-fg-subtle hover:text-fg",
+        )}
+      >
+        <span className={active ? "text-fg-muted" : "text-fg-faint"}>{icon}</span>
+        {label}
+        {count !== undefined && <span className="tabular rounded-full bg-bg-active px-1.5 text-[11.5px] text-fg-subtle">{count.toLocaleString()}</span>}
+      </button>
+    </Tooltip>
+  );
+}
+
+function StateBadge({ pull }: { pull: PullDetail }) {
+  const [icon, label, className] =
+    pull.state === "merged"
+      ? [<GitMerge size={14} />, "Merged", "bg-merged text-white"]
+      : pull.state === "closed"
+        ? [<GitPullRequestClosed size={14} />, "Closed", "bg-del text-white"]
+        : pull.draft
+          ? [<GitPullRequestDraft size={14} />, "Draft", "bg-bg-active text-fg-muted"]
+          : [<GitPullRequest size={14} />, "Open", "bg-primary text-white"];
+  return <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium", className)}>{icon}{label}</span>;
+}
+
+function Title({ pull }: { pull: PullDetail }) {
+  return (
+    <div className="space-y-2.5">
+      <h1 className="selectable text-[21px] leading-7 font-semibold text-fg">
+        {pull.title} <span className="font-normal text-fg-faint">#{pull.number}</span>
+      </h1>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-fg-subtle">
+        <StateBadge pull={pull} />
+        <span className="flex items-center gap-1.5">
+          <Avatar actor={pull.author} size={18} />
+          <span className="font-medium text-fg-muted">{pull.author?.login ?? "ghost"}</span>
+          <span>opened {ago(pull.createdAt)}</span>
+        </span>
+        <Tooltip label={`${pull.headRef} → ${pull.baseRef}`}>
+          <span className="flex min-w-0 items-center gap-1 font-mono text-[11.5px]">
+            <GitBranch size={12} className="shrink-0" />
+            <span className="max-w-72 truncate rounded bg-accent-soft px-1.5 py-0.5 text-accent">{pull.headRef}</span>
+            <ArrowLeft size={11} className="shrink-0 rotate-180 text-fg-faint" />
+            <span className="rounded bg-bg-active px-1.5 py-0.5">{pull.baseRef}</span>
+          </span>
+        </Tooltip>
+        <span className="tabular">
+          {plural(pull.commitCount, "commit")} · {plural(pull.changedFiles, "file")} · <span className="text-add">+{pull.additions}</span>{" "}
+          <span className="text-del">−{pull.deletions}</span>
+        </span>
+        {pull.headCommit && <span className="text-fg-faint">last push {ago(pull.headCommit.date)}</span>}
+        {pull.stack && (
+          <Tooltip label="Show the stack">
+            <button type="button" onClick={() => scrollToSection("stack")} className="flex items-center gap-1 rounded px-1 hover:bg-bg-hover hover:text-fg">
+              <Layers size={13} />
+              Layer {pull.stack.position} of {pull.stack.size}
+            </button>
+          </Tooltip>
+        )}
+      </div>
+      <PeopleAndLabels pull={pull} />
+    </div>
+  );
+}
+
+/** The four things that decide whether it can merge, at a glance. Each jumps to its section. */
+function Readiness({ pull }: { pull: PullDetail }) {
+  const checks = summarizeChecks(pull.checks);
+  const reviews = summarizeReviews(pull);
+  const threads = summarizeThreads(pull);
+  const merge = summarizeMerge(pull);
+  const jump = scrollToSection;
+  return (
+    <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+      <Tile label="Merge" summary={merge} />
+      <Tile label="Checks" summary={checks} onClick={() => jump(document.getElementById("failures") ? "failures" : "checks")} />
+      <Tile label="Reviews" summary={reviews} onClick={() => jump("conversation")}>
+        <ReviewerFaces pull={pull} />
+      </Tile>
+      <Tile label="Threads" summary={threads} onClick={() => jump("conversation")} />
+    </div>
+  );
+}
+
+const DOT: Record<Tone, string> = {
+  ok: "bg-add",
+  bad: "bg-del",
+  warn: "bg-warn",
+  pending: "bg-warn animate-pulse",
+  neutral: "bg-fg-faint",
+};
+
+function Tile({ label, summary, onClick, children }: { label: string; summary: { tone: Tone; title: string; detail: string }; onClick?: () => void; children?: ReactNode }) {
+  return (
+    <button
+      type="button"
+      disabled={!onClick}
+      onClick={onClick}
+      className="flex min-w-0 flex-col items-start gap-1 rounded-lg border border-border-subtle bg-bg-raised px-3 py-2.5 text-left enabled:hover:border-border"
+    >
+      <span className="flex w-full items-center gap-1.5 text-[11px] font-semibold tracking-wide text-fg-faint uppercase">
+        <span className={cn("size-2 rounded-full", DOT[summary.tone])} />
+        {label}
+        {onClick && <ChevronRight size={12} className="ml-auto" />}
+      </span>
+      <span className={cn("text-[14px] font-semibold", toneText[summary.tone])}>{summary.title}</span>
+      <span className="flex w-full min-w-0 items-center gap-2">
+        <span className="truncate text-[12px] text-fg-subtle">{summary.detail || " "}</span>
+        {children}
+      </span>
+    </button>
+  );
+}
+
+function ReviewerFaces({ pull }: { pull: PullDetail }) {
+  const faces = [
+    ...pull.verdicts.map((v) => ({ key: v.author.login, actor: v.author, ring: v.state === "approved" ? "ring-add" : v.state === "changes_requested" ? "ring-del" : "ring-border" })),
+    ...pull.pendingReviewers
+      .filter((r) => !r.isTeam)
+      .map((r) => ({ key: r.name, actor: { login: r.name, avatarUrl: r.avatarUrl, isBot: false }, ring: "ring-warn" })),
+  ];
+  if (faces.length === 0) return null;
+  return (
+    <span className="ml-auto flex shrink-0 -space-x-1">
+      {faces.slice(0, 5).map((f) => (
+        <Avatar key={f.key} actor={f.actor} size={18} className={cn("ring-2", f.ring)} />
+      ))}
+    </span>
+  );
+}
+
+function Description({ pull }: { pull: PullDetail }) {
+  const body = pull.body.replace(/<!--[\s\S]*?-->/g, "").trim();
+  const long = body.length > 900 || body.split("\n").length > 18;
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <section>
+      <div className="relative rounded-lg border border-border-subtle bg-bg-raised p-4">
+        {body ? (
+          <>
+            <div className={cn(long && !expanded && "max-h-72 overflow-hidden")}>
+              <Html html={pull.bodyHtml} className="text-fg-muted" />
+            </div>
+            {long && (
+              <button
+                type="button"
+                onClick={() => setExpanded((e) => !e)}
+                className={cn(
+                  "text-[12px] text-accent hover:underline",
+                  !expanded && "absolute inset-x-4 bottom-3 bg-gradient-to-t from-bg-raised from-40% to-transparent pt-10 text-left",
+                )}
+              >
+                {expanded ? "Show less" : "Show the whole description"}
+              </button>
+            )}
+          </>
+        ) : (
+          <p className="text-[12.5px] text-fg-faint italic">No description.</p>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function DetailSkeleton() {
+  return (
+    <div className="mx-auto max-w-[1280px] space-y-6 px-6 pt-5">
+      <Skeleton className="h-7 w-2/3" />
+      <Skeleton className="h-4 w-1/2" />
+      <div className="grid grid-cols-4 gap-2">
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-20" />
+        ))}
+      </div>
+      <Skeleton className="h-24" />
+      <Skeleton className="h-64" />
+    </div>
+  );
+}
