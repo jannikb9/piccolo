@@ -107,7 +107,7 @@ export function PullView({
           </IconButton>
         )}
         <Tooltip label={pull?.title ?? ""}>
-          <h1 className="selectable min-w-0 truncate text-[13.5px] font-semibold text-fg">
+          <h1 className="selectable min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg">
             {pull?.title} <span className="font-normal text-fg-faint">#{number}</span>
           </h1>
         </Tooltip>
@@ -260,7 +260,7 @@ export function TabButton({ active, onClick, icon, label, count }: { active: boo
         onClick={onClick}
         className={cn(
           "-mb-px flex h-9 items-center gap-2 border-b-2 px-3 text-[13px]",
-          active ? "border-news font-medium text-fg" : "border-transparent text-fg-subtle hover:text-fg",
+          active ? "border-tab font-semibold text-fg" : "border-transparent text-fg-subtle hover:text-fg",
         )}
       >
         <span className={active ? "text-fg-muted" : "text-fg-faint"}>{icon}</span>

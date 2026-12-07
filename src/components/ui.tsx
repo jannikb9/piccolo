@@ -127,7 +127,7 @@ export function StatusBadge({ status }: { status: FileStatus }) {
   return (
     <span
       className={cn(
-        "rounded border border-current/25 bg-current/8 px-1.5 py-px text-[10px] font-semibold tracking-wide uppercase",
+        "rounded-full border border-current/40 px-2 text-[11px] leading-[18px] font-medium",
         meta.className,
       )}
     >
@@ -171,13 +171,13 @@ export function Skeleton({ className, style }: { className?: string; style?: CSS
 }
 
 /** A checkbox's box, for a control that is a checkbox (`role="checkbox"` or a label around one). */
-export function CheckBox({ checked }: { checked: boolean }) {
+export function CheckBox({ checked, tone = "accent" }: { checked: boolean; tone?: "accent" | "add" }) {
   return (
     <span
       aria-hidden
       className={cn(
         "grid size-3.5 shrink-0 place-items-center rounded-[4px] border transition-colors",
-        checked ? "border-accent bg-accent text-accent-fg" : "border-border-strong",
+        checked ? (tone === "add" ? "border-primary bg-primary text-primary-fg" : "border-accent bg-accent text-accent-fg") : "border-border-strong",
       )}
     >
       {checked && <Check className="size-2.5" strokeWidth={3.5} />}
@@ -198,11 +198,11 @@ export function ViewedToggle({ checked, onChange }: { checked: boolean; onChange
       className={cn(
         "flex h-6 items-center gap-1.5 rounded-md border px-2 text-[12px] font-medium transition-colors",
         checked
-          ? "border-accent/40 bg-accent-soft text-fg"
+          ? "border-transparent bg-add-bg text-add"
           : "border-border text-fg-subtle hover:border-border-strong hover:text-fg-muted",
       )}
     >
-      <CheckBox checked={checked} />
+      <CheckBox checked={checked} tone="add" />
       Viewed
     </button>
   );

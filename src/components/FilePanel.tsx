@@ -47,7 +47,7 @@ export function FilePanel({
     <div className="flex h-full flex-col border-r border-border-subtle bg-bg">
       <header data-tauri-drag-region className="flex h-13 shrink-0 items-center gap-2 border-b border-border-subtle px-3">
         {/* A size container, so the tabs drop their labels for icons when there's no room for them. */}
-        <div role="tablist" aria-label="Show" className="@container flex min-w-0 flex-1 items-center gap-0.5">
+        <div role="tablist" aria-label="Show" className="@container flex min-w-0 flex-1 items-center gap-0.5 rounded-lg border border-border bg-bg-inset p-0.5">
           <TabButton tab="files" current={tab} onSelect={setTab} label="Files" icon={Files} count={fileCount} />
           <TabButton tab="comments" current={tab} onSelect={setTab} label="Comments" icon={MessageSquare} count={openComments} unread={unread} />
         </div>
@@ -112,8 +112,8 @@ function TabButton({
       title={label}
       onClick={() => onSelect(tab)}
       className={cn(
-        "flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[13px] font-medium transition-colors",
-        active ? "bg-bg-hover text-fg" : "text-fg-subtle hover:bg-bg-hover hover:text-fg-muted",
+        "flex h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1.5 text-[12.5px] font-medium transition-colors",
+        active ? "bg-bg-active font-semibold text-fg" : "text-fg-subtle hover:bg-bg-hover hover:text-fg-muted",
       )}
     >
       {/* Both labels need about 170px; with less, both tabs show their icon instead. */}
@@ -122,7 +122,7 @@ function TabButton({
       <span
         className={cn(
           "tabular shrink-0 rounded-full px-1.5 text-[11px] font-medium text-fg-subtle",
-          active ? "bg-bg-active" : "bg-bg-hover",
+          active ? "bg-bg-hover" : "bg-bg-active",
         )}
       >
         {count}

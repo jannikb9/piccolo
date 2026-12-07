@@ -56,6 +56,8 @@
   /* Pull requests: what's new since you last looked (orange), and checks' states. */
   --news: #f0883e;
   --news-soft: rgb(240 136 62 / 0.14);
+  /* GitHub's underline under the active tab. */
+  --tab: #f78166;
   --warn: #d29922;
   --warn-soft: rgb(210 153 34 / 0.15);
   --ok-soft: rgb(46 160 67 / 0.15);
@@ -110,6 +112,7 @@
 
     --news: #bc4c00;
     --news-soft: rgb(188 76 0 / 0.1);
+    --tab: #fd8c73;
     --warn: #9a6700;
     --warn-soft: #fff8c5;
     --ok-soft: #dafbe1;
@@ -155,6 +158,7 @@
   --color-ring: var(--ring);
   --color-news: var(--news);
   --color-news-soft: var(--news-soft);
+  --color-tab: var(--tab);
   --color-warn: var(--warn);
   --color-warn-soft: var(--warn-soft);
   --color-ok-soft: var(--ok-soft);

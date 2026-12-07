@@ -45,7 +45,7 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
         {leading}
         {pull ? (
           <Tooltip label={pull.title}>
-            <h1 className="selectable min-w-0 truncate text-[13.5px] font-semibold text-fg">{pull.title}</h1>
+            <h1 className="selectable min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg">{pull.title}</h1>
           </Tooltip>
         ) : (
           <Skeleton className="h-4 w-72" />
@@ -150,40 +150,51 @@ function Conversation({
   editing: boolean;
   onEditing: (editing: boolean) => void;
 }) {
-  return (
-    <div className="mx-auto max-w-[960px] space-y-5 px-6 pt-5 pb-16">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-fg-subtle">
-        <span className="flex items-center gap-1.5">
-          {pull.authorName && <AgentIcon name={pull.authorName} className="size-4.5" />}
-          <span className="font-medium text-fg-muted">{pull.authorName ? agentLabel(pull.authorName) : "You"}</span>
-          <span>opened {timeAgo(pull.createdAt)} ago</span>
-        </span>
-        {pull.updatedAt > pull.createdAt + 60_000 && <span className="text-fg-faint">edited {timeAgo(pull.updatedAt)} ago</span>}
-        <span className="flex items-center gap-1 text-fg-faint">
-          <Laptop size={13} />
-          Only on this computer
-        </span>
-        {entry?.github && (
-          <span className="flex items-center gap-1 text-fg-faint">
-            <GitHubMark size={13} />
-            #{entry.github.number} on GitHub
-          </span>
-        )}
-      </div>
-      {editing ? (
+  if (editing) {
+    return (
+      <div className="mx-auto max-w-[960px] px-6 pt-6 pb-16">
         <EditForm pull={pull} onDone={() => onEditing(false)} />
-      ) : (
-        <section className="group relative rounded-lg border border-border-subtle bg-bg-raised p-4">
+      </div>
+    );
+  }
+  return (
+    <div className="mx-auto max-w-[960px] px-6 pt-6 pb-16">
+      <article className="overflow-hidden rounded-lg border border-border">
+        <header className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-bg-raised py-2 pr-2 pl-3.5 text-[12.5px] text-fg-subtle">
+          <span className="flex items-center gap-2">
+            {pull.authorName && <AgentIcon name={pull.authorName} className="size-5" />}
+            <span className="font-semibold text-fg">{pull.authorName ? agentLabel(pull.authorName) : "You"}</span>
+            <span>opened {timeAgo(pull.createdAt)} ago</span>
+          </span>
+          {pull.updatedAt > pull.createdAt + 60_000 && (
+            <>
+              <span className="text-fg-faint">·</span>
+              <span>edited {timeAgo(pull.updatedAt)} ago</span>
+            </>
+          )}
+          <span className="ml-auto flex items-center gap-2">
+            <span className="flex h-[22px] items-center gap-1.5 rounded-full border border-border px-2.5 text-[11.5px] text-fg-muted">
+              <Laptop size={13} className="text-fg-subtle" />
+              Only on this computer
+            </span>
+            {entry?.github && (
+              <span className="flex h-[22px] items-center gap-1.5 rounded-full border border-border px-2.5 text-[11.5px] text-fg-muted">
+                <GitHubMark size={13} />#{entry.github.number} on GitHub
+              </span>
+            )}
+            <IconButton label="Edit" onClick={() => onEditing(true)}>
+              <Pencil size={14} />
+            </IconButton>
+          </span>
+        </header>
+        <div className="px-5 pt-4 pb-5">
           {pull.body ? (
-            <Markdown text={pull.body} className="selectable text-fg-muted" />
+            <Markdown text={pull.body} className="selectable text-[14px] leading-relaxed text-fg-muted" />
           ) : (
             <p className="text-fg-faint italic">No description.</p>
           )}
-          <IconButton label="Edit" onClick={() => onEditing(true)} className="absolute top-2 right-2 opacity-0 group-hover:opacity-100">
-            <Pencil size={13} />
-          </IconButton>
-        </section>
-      )}
+        </div>
+      </article>
     </div>
   );
 }

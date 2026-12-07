@@ -183,7 +183,7 @@ export function Section({
       >
         <ChevronRight size={12} className={cn("-ml-1 text-fg-faint transition-transform", !collapsed && "rotate-90")} />
         {title}
-        <span className="tabular font-normal text-fg-faint">{count}</span>
+        <span className="tabular rounded-full bg-bg-active px-1.5 text-[11px] leading-[18px] font-medium text-fg-muted">{count}</span>
         {unread && collapsed && <span className="size-1.5 rounded-full bg-news" />}
       </button>
       {!collapsed && children}
@@ -249,8 +249,8 @@ function PullRow({
         data-pull={pullKey(pull)}
         onClick={onSelect}
         className={cn(
-          "relative mb-px flex w-full flex-col gap-1 rounded-md py-2 pr-2 pl-7 text-left",
-          selected ? "bg-bg-active" : "hover:bg-bg-hover",
+          "relative mb-px flex w-full flex-col gap-1 rounded-lg py-2 pr-2 pl-7 text-left",
+          selected ? "bg-bg-active ring-1 ring-border ring-inset" : "hover:bg-bg-hover",
           faded && "opacity-60",
         )}
       >

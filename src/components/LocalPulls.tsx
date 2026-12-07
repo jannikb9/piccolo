@@ -99,8 +99,8 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
       data-pull={localKey(local.id)}
       onClick={onSelect}
       className={cn(
-        "relative mb-px flex w-full flex-col gap-1 rounded-md py-2 pr-2 pl-7 text-left",
-        selected ? "bg-bg-active" : "hover:bg-bg-hover",
+        "relative mb-px flex w-full flex-col gap-1 rounded-lg py-2 pr-2 pl-7 text-left",
+        selected ? "bg-bg-active ring-1 ring-border ring-inset" : "hover:bg-bg-hover",
         state !== "open" && "opacity-60",
       )}
     >

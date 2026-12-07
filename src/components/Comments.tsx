@@ -446,7 +446,7 @@ function MessageEditor({ message }: { message: CommentMessage }) {
     editComment.mutate({ id: message.id, body: draft, images }, { onSuccess: close });
   };
   return (
-    <div className="mt-1.5 ml-7 rounded-md border border-border bg-bg focus-within:border-border-strong">
+    <div className="mt-1.5 ml-7 rounded-lg border border-border bg-bg focus-within:border-border-strong">
       <CommentField
         imageKey={key}
         value={draft}
@@ -492,7 +492,7 @@ function ReplyBox({ threadId }: { threadId: number }) {
   const submit = () =>
     canSubmit && reply.mutate({ id: threadId, body: draft, images }, { onSuccess: () => setReplyDraft(threadId, null) });
   return (
-    <div className="min-w-0 flex-1 rounded-md border border-border bg-bg focus-within:border-border-strong">
+    <div className="min-w-0 flex-1 rounded-lg border border-border bg-bg focus-within:border-border-strong">
       <CommentField
         imageKey={key}
         value={draft}
