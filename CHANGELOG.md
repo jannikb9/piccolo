@@ -13,6 +13,7 @@ each entry on one line, as both show line breaks as they are.
 - **A refreshed look**: larger titles, counters in pills, GitHub's coral underline under the active tab, a Files / Comments switch, status pills on files, a green Viewed check, and who opened a pull request in its description's header.
 - **Merged means merged**: a pull request counts as merged only when it has the branch's latest commit, and stacked branches are compared with the branch they go into.
 - **piccolo:// links open GitHub pull requests**, ⌘S shows or hides the sidebar, and a separator typed after a line break in a comment becomes a horizontal rule.
+- **Security update**: the cookie library is updated to fix a reported vulnerability.
 
 ## 1.3.3 — 2026-11-05
 
