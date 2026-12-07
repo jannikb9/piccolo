@@ -21,6 +21,7 @@ export function ReviewPanels({
   loading = false,
   sidebarCollapsed,
   onToggleSidebar,
+  toolbar = true,
 }: {
   repo: Repo | undefined;
   worktree: Worktree | undefined;
@@ -28,6 +29,8 @@ export function ReviewPanels({
   /** With the sidebar hidden, the file list's header holds the button to show it again. */
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
+  /** Whether the diff has its toolbar; a pull request has the toolbar's parts in its rows instead. */
+  toolbar?: boolean;
 }) {
   const diffOptions = useDiffOptions();
   const pinActivePath = useStore((s) => s.pinActivePath);
@@ -101,6 +104,7 @@ export function ReviewPanels({
               threads={threads}
               generalThreads={generalThreads}
               viewRef={viewRef}
+              toolbar={toolbar}
             />
           ) : (
             <Welcome loading={loading} />

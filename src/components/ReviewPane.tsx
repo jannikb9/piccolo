@@ -13,9 +13,9 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
-import { useAddRepo, useBranchState } from "../lib/queries";
+import { useAddRepo, useBranchState, useChangedFiles, useDiffScope } from "../lib/queries";
 import { cn, scopeKey, totals } from "../lib/utils";
-import { useStore } from "../store";
+import { useDiffOptions, useStore } from "../store";
 import type { ChangedFile, DiffLayout, DiffPatch, DiffScope, GeneralThread, Repo, Thread, Worktree } from "../types";
 import { CommitPicker } from "./CommitPicker";
 import { BranchComments } from "./Comments";
@@ -34,6 +34,7 @@ export function ReviewPane({
   threads,
   generalThreads,
   viewRef,
+  toolbar = true,
 }: {
   repo: Repo;
   worktree: Worktree;
@@ -47,6 +48,8 @@ export function ReviewPane({
   /** Threads on the branch as a whole. */
   generalThreads: GeneralThread[];
   viewRef: Ref<DiffViewHandle>;
+  /** Off where the toolbar's parts sit elsewhere: in a pull request's rows (`AgentActions`, `DiffControls`). */
+  toolbar?: boolean;
 }) {
   const query = filesQuery.isError ? filesQuery : patchQuery;
   const { base } = useBranchState(repo, worktree);
@@ -66,7 +69,7 @@ export function ReviewPane({
 
   return (
     <main ref={mainRef} className="@container flex h-full min-w-0 flex-col bg-bg">
-      <Toolbar repo={repo} worktree={worktree} scope={scope} files={files} />
+      {toolbar && <Toolbar repo={repo} worktree={worktree} scope={scope} files={files} />}
       <div className="min-h-0 flex-1">
         {filesQuery.isPending || patchQuery.isPending ? (
           <DiffSkeleton />
@@ -176,6 +179,41 @@ function Toolbar({
         <AgentsButton worktree={worktree} />
       </div>
     </header>
+  );
+}
+
+/** A worktree's agents: asking for a review, to address the comments, and the sessions on it. */
+export function AgentActions({ worktree }: { worktree: Worktree }) {
+  return (
+    <>
+      <ReviewButton worktree={worktree} />
+      <AddressButton worktree={worktree} />
+      <AgentsButton worktree={worktree} />
+    </>
+  );
+}
+
+/**
+ * What the diff of a worktree shows, as its toolbar has it: its size (where there's room), its
+ * layout and what it hides, which changes, and pushing them.
+ */
+export function DiffControls({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
+  const { base } = useBranchState(repo, worktree);
+  const scope = useDiffScope(worktree, base);
+  const files = useChangedFiles(worktree, base, scope, useDiffOptions()).data ?? [];
+  const { additions, deletions } = totals(files);
+  return (
+    <>
+      <span className="pointer-events-none hidden shrink-0 items-center gap-2 text-[12px] text-fg-subtle @3xl:flex">
+        <span className="tabular">
+          {files.length} {files.length === 1 ? "file" : "files"}
+        </span>
+        <DiffCount additions={additions} deletions={deletions} />
+      </span>
+      <DiffOptions />
+      <CommitPicker worktree={worktree} base={base} scope={scope} />
+      <PushButton repo={repo} worktree={worktree} />
+    </>
   );
 }
 

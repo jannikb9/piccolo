@@ -32,9 +32,8 @@ import { Html } from "./Html";
 import { Previews } from "./Previews";
 import { Files } from "./Files";
 import { StackMap } from "./StackMap";
-import { WorktreeButton } from "./WorktreeButton";
 import { CheckOutBanner } from "./CheckOutBanner";
-import { PullReview } from "../../components/PullReview";
+import { PullAgentActions, PullDiffControls, PullReview } from "../../components/PullReview";
 import { usePullWorktree } from "../../lib/queries";
 import { Avatar, CopyButton, IconButton, scrollToSection, Skeleton, Tooltip } from "./ui";
 
@@ -107,10 +106,12 @@ export function PullView({
             <ArrowLeft size={14} />
           </IconButton>
         )}
-        <span className="pointer-events-none truncate text-[12.5px] text-fg-subtle">
-          {repo} <span className="text-fg-faint">#{number}</span>
-        </span>
-        <span className="ml-auto flex items-center gap-1">
+        <Tooltip label={pull?.title ?? ""}>
+          <h1 className="selectable min-w-0 truncate text-[13.5px] font-semibold text-fg">
+            {pull?.title} <span className="font-normal text-fg-faint">#{number}</span>
+          </h1>
+        </Tooltip>
+        <span className="ml-auto flex shrink-0 items-center gap-1">
           {pull && <Actions pull={pull} />}
           {pull && <span className="mx-1 h-4 w-px bg-border-subtle" />}
           {pull && removable ? (
@@ -126,12 +127,35 @@ export function PullView({
           )}
           {pull && <CopyButton text={pull.headRef} label={`Copy branch ${pull.headRef}`} icon={GitBranch} shortcut="b" />}
           <CopyButton text={url} label="Copy link" icon={Link} shortcut="l" />
-          <WorktreeButton url={url} />
           <IconButton label="Open on GitHub · O" onClick={() => openLink(url)}>
             <GitHubMark />
           </IconButton>
         </span>
       </header>
+      {pull && (
+        // The branch: its state and where it goes, and the agents on its worktree. A size container, as the review's toolbar is: its buttons show their labels where there's room.
+        <div className="@container flex h-11 shrink-0 items-center gap-2.5 border-b border-border-subtle px-5">
+          <StateBadge pull={pull} />
+          <span className="truncate text-[12.5px] text-fg-subtle">{repo}</span>
+          <BranchRef pull={pull} />
+          {local.worktree && (
+            <span className="ml-auto flex shrink-0 items-center gap-2">
+              <PullAgentActions worktree={local.worktree} />
+            </span>
+          )}
+        </div>
+      )}
+      {pull && (
+        <nav className="@container flex shrink-0 items-center gap-1 border-b border-border-subtle px-5">
+          <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")} icon={<MessageSquare size={14} />} label="Conversation" />
+          <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={pull.changedFiles} />
+          {review && local.repo && local.worktree && (
+            <span className="ml-auto flex shrink-0 items-center gap-2">
+              <PullDiffControls repo={local.repo} worktree={local.worktree} />
+            </span>
+          )}
+        </nav>
+      )}
       <div ref={scroller} data-scroller className={cn("min-h-0 flex-1", review ? "flex flex-col" : "overflow-y-auto")}>
         {detail.isPending ? (
           <DetailSkeleton />
@@ -143,7 +167,6 @@ export function PullView({
             since={since}
             viewer={viewer}
             tab={tab}
-            onTab={setTab}
             commit={commit}
             onCommit={setCommit}
             review={review}
@@ -171,7 +194,6 @@ function Detail({
   since,
   viewer,
   tab,
-  onTab,
   commit,
   onCommit,
   review,
@@ -181,7 +203,6 @@ function Detail({
   since: string | null;
   viewer: string;
   tab: Tab;
-  onTab: (tab: Tab) => void;
   commit: string | null;
   onCommit: (oid: string | null) => void;
   /** The worktree's review, for Files changed, when one has the branch. */
@@ -193,39 +214,17 @@ function Detail({
   /** The failure Failures shows, as `job:index`. */
   const [failure, setFailure] = useState<string | null>(null);
   const previewComments = useMemo(() => new Set(pull.previews.map((p) => p.commentId).filter((id): id is string => !!id)), [pull.previews]);
-  const tabs = (
-    <nav className="flex gap-1 border-b border-border-subtle">
-      <TabButton active={tab === "conversation"} onClick={() => onTab("conversation")} icon={<MessageSquare size={14} />} label="Conversation" />
-      <TabButton active={tab === "files"} onClick={() => onTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={pull.changedFiles} />
-    </nav>
-  );
-  if (tab === "files" && review)
-    return (
-      <>
-        <div className="shrink-0 space-y-4 px-6 pt-5">
-          <Title pull={pull} />
-          {tabs}
-        </div>
-        <div className="min-h-0 flex-1">{review}</div>
-      </>
-    );
+  if (tab === "files" && review) return <div className="min-h-0 flex-1">{review}</div>;
   if (tab === "files")
     return (
       <div className="mx-auto max-w-[1280px] px-6 pt-5 pb-16">
-        <div className="mb-3 space-y-4">
-          <Title pull={pull} />
-          {tabs}
-        </div>
         {checkOut}
         <Files pull={pull} commit={commit} onCommit={onCommit} />
       </div>
     );
   return (
     <div className="mx-auto max-w-[1280px] space-y-6 px-6 pt-5 pb-16">
-      <div className="space-y-4">
-        <Title pull={pull} />
-        {tabs}
-      </div>
+      <Title pull={pull} />
       <Readiness pull={pull} />
       {pull.stack && <StackMap pull={{ ...pull, stack: pull.stack }} />}
       <Failures pull={pull} selected={failure} onSelect={setFailure} />
@@ -284,27 +283,16 @@ function StateBadge({ pull }: { pull: PullDetail }) {
   return <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium", className)}>{icon}{label}</span>;
 }
 
+/** Who opened it and how big it is, its stack, people and labels. Its title, state and branch are in the rows above. */
 function Title({ pull }: { pull: PullDetail }) {
   return (
     <div className="space-y-2.5">
-      <h1 className="selectable text-[21px] leading-7 font-semibold text-fg">
-        {pull.title} <span className="font-normal text-fg-faint">#{pull.number}</span>
-      </h1>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-fg-subtle">
-        <StateBadge pull={pull} />
         <span className="flex items-center gap-1.5">
           <Avatar actor={pull.author} size={18} />
           <span className="font-medium text-fg-muted">{pull.author?.login ?? "ghost"}</span>
           <span>opened {ago(pull.createdAt)}</span>
         </span>
-        <Tooltip label={`${pull.headRef} → ${pull.baseRef}`}>
-          <span className="flex min-w-0 items-center gap-1 font-mono text-[11.5px]">
-            <GitBranch size={12} className="shrink-0" />
-            <span className="max-w-72 truncate rounded bg-accent-soft px-1.5 py-0.5 text-accent">{pull.headRef}</span>
-            <ArrowLeft size={11} className="shrink-0 rotate-180 text-fg-faint" />
-            <span className="rounded bg-bg-active px-1.5 py-0.5">{pull.baseRef}</span>
-          </span>
-        </Tooltip>
         <span className="tabular">
           {plural(pull.commitCount, "commit")} · {plural(pull.changedFiles, "file")} · <span className="text-add">+{pull.additions}</span>{" "}
           <span className="text-del">−{pull.deletions}</span>
@@ -321,6 +309,20 @@ function Title({ pull }: { pull: PullDetail }) {
       </div>
       <PeopleAndLabels pull={pull} />
     </div>
+  );
+}
+
+/** The branch and the one it goes into. */
+function BranchRef({ pull }: { pull: PullDetail }) {
+  return (
+    <Tooltip label={`${pull.headRef} → ${pull.baseRef}`}>
+      <span className="flex min-w-0 items-center gap-1 font-mono text-[11.5px] text-fg-subtle">
+        <GitBranch size={12} className="shrink-0" />
+        <span className="min-w-0 max-w-72 truncate rounded bg-accent-soft px-1.5 py-0.5 text-accent">{pull.headRef}</span>
+        <ArrowLeft size={11} className="shrink-0 rotate-180 text-fg-faint" />
+        <span className="shrink-0 rounded bg-bg-active px-1.5 py-0.5">{pull.baseRef}</span>
+      </span>
+    </Tooltip>
   );
 }
 
