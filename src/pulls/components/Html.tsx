@@ -18,7 +18,7 @@ import { unified } from "unified";
 import { openLink } from "../lib/api";
 import { useReference } from "../lib/queries";
 import { cn, repoName } from "../lib/utils";
-import { useStore } from "../store";
+import { useFollow } from "../lib/follow";
 import type { Reference } from "../types";
 import { ChecksIcon } from "./Sidebar";
 import { mediaOfLink, useMedia } from "./MediaViewer";
@@ -84,7 +84,7 @@ const STATES: Record<Reference["state"], { icon: LucideIcon; color: string; labe
 function ReferenceLink({ href, repo, number, children }: { href: string; repo: string; number: number; children?: ReactNode }) {
   const key = `${repo}#${number}`;
   const reference = useReference(key);
-  const follow = useStore((s) => s.follow);
+  const follow = useFollow();
   const ref = reference.data;
   // Still loading, or private or gone: the link as written.
   if (!ref) return <Link href={href}>{children}</Link>;

@@ -1,5 +1,5 @@
 import { useMemo, useRef } from "react";
-import { Panel, Separator } from "react-resizable-panels";
+import { Group, Panel, Separator, useDefaultLayout } from "react-resizable-panels";
 import { hashString } from "../lib/diff";
 import { useBranchState, useChangedFiles, useDiffPatch, useDiffScope, useThreads } from "../lib/queries";
 import { groupIntoSections } from "../lib/sections";
@@ -9,6 +9,21 @@ import type { DiffViewHandle } from "./DiffView";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { FilePanel } from "./FilePanel";
 import { ReviewPane, Welcome } from "./ReviewPane";
+
+type ReviewProps = Parameters<typeof ReviewPanels>[0];
+
+/**
+ * A worktree's review in a group of its own, on the Worktrees tab and in a pull request's Files
+ * changed: the file list keeps its width in both.
+ */
+export function ReviewGroup(props: ReviewProps) {
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "review-layout", storage: localStorage });
+  return (
+    <Group orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
+      <ReviewPanels {...props} />
+    </Group>
+  );
+}
 
 /**
  * A worktree's review: the changed files (or its comments) beside the diff, as two panels of the

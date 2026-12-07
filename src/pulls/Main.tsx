@@ -1,10 +1,13 @@
-import { useEffect, type ReactNode } from "react";
+import { useCallback, useEffect, type ReactNode } from "react";
 import { PullsProvider } from ".";
+import { useStore as useAppStore } from "../store";
+import type { Repo, Worktree } from "../types";
 import { MediaViewer } from "./components/MediaViewer";
 import { PullView } from "./components/PullView";
 import { useVisiblePulls } from "./components/Sidebar";
 import { openLink } from "./lib/api";
-import { usePullLists } from "./lib/queries";
+import { FollowContext } from "./lib/follow";
+import { usePullDetail, usePullLists } from "./lib/queries";
 import { cn } from "./lib/utils";
 import { pullKey, useStore } from "./store";
 
@@ -18,6 +21,42 @@ export default function PullsMain({ leading }: { leading?: ReactNode }) {
       <Main leading={leading} />
       <MediaViewer />
     </PullsProvider>
+  );
+}
+
+/**
+ * The pull request of the worktree picked on the Worktrees tab, opened on Files changed: its
+ * review. A pull request linked from it shows on the Pull requests tab, which goes back to this one.
+ * When GitHub can't give the pull request (offline, or gh signed out), `fallback` shows instead:
+ * the review alone.
+ */
+export function WorktreePull(props: WorktreePullProps) {
+  return (
+    <PullsProvider>
+      <WorktreePullView {...props} />
+      <MediaViewer />
+    </PullsProvider>
+  );
+}
+
+type WorktreePullProps = { repo: string; number: number; checkedOut: { repo: Repo; worktree: Worktree }; leading?: ReactNode; fallback: ReactNode };
+
+function WorktreePullView({ repo, number, checkedOut, leading, fallback }: WorktreePullProps) {
+  const lists = usePullLists();
+  const detail = usePullDetail(repo, number);
+  const setSidebarTab = useAppStore((s) => s.setSidebarTab);
+  const follow = useCallback(
+    (key: string) => {
+      useStore.setState({ selected: key, previous: pullKey({ repo, number }) });
+      setSidebarTab("pulls");
+    },
+    [repo, number, setSidebarTab],
+  );
+  if (detail.isError && !detail.data) return fallback;
+  return (
+    <FollowContext.Provider value={follow}>
+      <PullView repo={repo} number={number} viewer={lists.data?.viewer ?? ""} leading={leading} initialTab="files" back={false} checkedOut={checkedOut} />
+    </FollowContext.Provider>
   );
 }
 

@@ -1,9 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Group, useDefaultLayout } from "react-resizable-panels";
 import { queryClient } from "../lib/queries";
 import type { Repo, Worktree } from "../types";
 import { AgentActions, DiffControls } from "./ReviewPane";
-import { ReviewPanels } from "./WorktreeReview";
+import { ReviewGroup } from "./WorktreeReview";
 
 const noop = () => {};
 
@@ -14,12 +13,9 @@ const noop = () => {};
  * `PullAgentActions` and `PullDiffControls`.
  */
 export function PullReview({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "pull-review-layout", storage: localStorage });
   return (
     <QueryClientProvider client={queryClient}>
-      <Group orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
-        <ReviewPanels repo={repo} worktree={worktree} sidebarCollapsed={false} onToggleSidebar={noop} toolbar={false} />
-      </Group>
+      <ReviewGroup repo={repo} worktree={worktree} sidebarCollapsed={false} onToggleSidebar={noop} toolbar={false} />
     </QueryClientProvider>
   );
 }

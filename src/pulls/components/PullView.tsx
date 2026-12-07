@@ -35,6 +35,7 @@ import { StackMap } from "./StackMap";
 import { CheckOutBanner } from "./CheckOutBanner";
 import { PullAgentActions, PullDiffControls, PullReview } from "../../components/PullReview";
 import { usePullWorktree } from "../../lib/queries";
+import type { Repo, Worktree } from "../../types";
 import { Avatar, CopyButton, IconButton, scrollToSection, Skeleton, Tooltip } from "./ui";
 
 export function PullView({
@@ -42,12 +43,21 @@ export function PullView({
   number,
   viewer,
   leading,
+  initialTab = "conversation",
+  back = true,
+  checkedOut,
 }: {
   repo: string;
   number: number;
   viewer: string;
   /** With the sidebar hidden, the button to show it again; the header then makes room for the traffic lights. */
   leading?: ReactNode;
+  /** The tab it opens on: Files changed for a worktree's pull request. */
+  initialTab?: Tab;
+  /** Whether it goes back to the pull request a link was followed from; not on the Worktrees tab. */
+  back?: boolean;
+  /** The worktree it's shown for, on the Worktrees tab; otherwise the one with its branch is looked up. */
+  checkedOut?: { repo: Repo; worktree: Worktree };
 }) {
   const detail = usePullDetail(repo, number);
   const seen = useStore((s) => s.seen);
@@ -69,7 +79,7 @@ export function PullView({
     else dismiss(pull.id);
   };
   useShortcut("d", toggleDismissed, !!pull);
-  const [tab, setTab] = useState<Tab>("conversation");
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [commit, setCommit] = useState<string | null>(null);
   useShortcut("f", () => setTab((t) => (t === "files" ? "conversation" : "files")), !!pull);
   const previous = useStore((s) => s.previous);
@@ -93,7 +103,8 @@ export function PullView({
   }, [repo, number, tab]);
 
   // Checked out in a worktree, Files changed is that worktree's review.
-  const local = usePullWorktree(repo, number, pull?.headRef ?? "");
+  const found = usePullWorktree(repo, number, checkedOut ? "" : (pull?.headRef ?? ""));
+  const local = checkedOut ? { ...checkedOut, loading: false } : found;
   const review = tab === "files" && pull && local.repo && local.worktree ? <PullReview repo={local.repo} worktree={local.worktree} /> : null;
   const checkOut = !local.loading && !local.worktree ? <CheckOutBanner url={url} repo={repo} added={!!local.repo} /> : null;
 
@@ -101,7 +112,7 @@ export function PullView({
     <main className="flex h-full min-w-0 flex-col bg-bg">
       <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
         {leading}
-        {previous && (
+        {back && previous && (
           <IconButton label={`Back to ${previous.replace(/^[^/]+\//, "")}`} onClick={() => select(previous)} className="-ml-2">
             <ArrowLeft size={14} />
           </IconButton>
@@ -187,7 +198,7 @@ function GitHubMark({ size = 15 }: { size?: number }) {
   );
 }
 
-type Tab = "conversation" | "files";
+export type Tab = "conversation" | "files";
 
 function Detail({
   pull,

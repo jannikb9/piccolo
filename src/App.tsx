@@ -1,6 +1,6 @@
 import { useWorkerPool } from "@pierre/diffs/react";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Group, Panel, useDefaultLayout, useGroupRef, type PanelSize } from "react-resizable-panels";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -8,25 +8,25 @@ import { PullLinks } from "./components/PullLinks";
 import { SettingsDialog } from "./components/SettingsDialog";
 import { Sidebar, SidebarToggle } from "./components/Sidebar";
 import { UpdateDialog } from "./components/UpdateDialog";
-import { ResizeHandle, ReviewPanels } from "./components/WorktreeReview";
+import { ResizeHandle, ReviewGroup } from "./components/WorktreeReview";
 import { WorktrunkDialog } from "./components/WorktrunkDialog";
 import { PullsBackground } from "./pulls";
 import { shikiThemes } from "./lib/codeThemes";
 import { onToggleSidebar } from "./lib/api";
-import { useLiveGitData, useRepos } from "./lib/queries";
+import { useBranchState, useLiveGitData, useRepos } from "./lib/queries";
 import { orderedWorktrees, resolveSelection, useStore } from "./store";
-import type { Worktree } from "./types";
+import type { Repo, Worktree } from "./types";
 
-/** The pull request view, loaded when the Pull requests tab first shows: most of its code is its own. */
+/** The pull request view, loaded when one first shows: most of its code is its own. */
 const PullsMain = lazy(() => import("./pulls/Main"));
+const WorktreePull = lazy(() => import("./pulls/Main").then((m) => ({ default: m.WorktreePull })));
 
 export default function App() {
   useLiveGitData();
   useCodeThemeSync();
-  const tab = useStore((s) => s.sidebarTab);
   return (
     <TooltipPrimitive.Provider delayDuration={500} skipDelayDuration={200}>
-      {tab === "pulls" ? <PullsLayout /> : <WorktreesLayout />}
+      <Layout />
       <SettingsDialog />
       <UpdateDialog />
       <WorktrunkDialog />
@@ -36,20 +36,52 @@ export default function App() {
   );
 }
 
-/** The Pull requests tab: the sidebar, and the pull request picked in it. */
-function PullsLayout() {
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "pulls-layout", storage: localStorage });
-  const sidebar = useSidebarCollapse("pull");
+/**
+ * The sidebar beside what's picked in it, on either tab: a pull request, or a worktree. One layout
+ * for both, so the sidebar keeps its width and stays hidden or shown when the tab changes.
+ */
+function Layout() {
+  const tab = useStore((s) => s.sidebarTab);
+  const worktrees = useWorktreeSelection(tab === "worktrees");
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "app-layout", storage: localStorage });
+  const sidebar = useSidebarCollapse();
+  const leading = sidebar.collapsed ? <SidebarToggle collapsed onToggle={sidebar.toggle} /> : undefined;
+  const onWorktrees = tab === "worktrees";
   return (
     <Group groupRef={sidebar.groupRef} orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
-      <SidebarPanel sidebar={sidebar} selectedId={null} shortcuts={noShortcuts} />
-      <ResizeHandle />
-      <Panel id="pull" minSize={500}>
-        <ErrorBoundary what="the pull request">
-          <Suspense fallback={<div data-tauri-drag-region className="h-full bg-bg" />}>
-            <PullsMain leading={sidebar.collapsed ? <SidebarToggle collapsed onToggle={sidebar.toggle} /> : undefined} />
-          </Suspense>
+      <Panel
+        id="sidebar"
+        collapsible
+        onResize={sidebar.onResize}
+        defaultSize={248}
+        minSize={200}
+        maxSize={420}
+        groupResizeBehavior="preserve-pixel-size"
+      >
+        <ErrorBoundary what="the sidebar">
+          <Sidebar
+            selectedId={onWorktrees ? (worktrees.worktree?.id ?? null) : null}
+            shortcuts={onWorktrees ? worktrees.shortcuts : noShortcuts}
+            onToggle={sidebar.toggle}
+          />
         </ErrorBoundary>
+      </Panel>
+      <ResizeHandle />
+      <Panel id="main" minSize={620}>
+        {onWorktrees ? (
+          <WorktreeMain
+            repo={worktrees.repo}
+            worktree={worktrees.worktree}
+            loading={worktrees.loading}
+            sidebarCollapsed={sidebar.collapsed}
+            onToggleSidebar={sidebar.toggle}
+            leading={leading}
+          />
+        ) : (
+          <PullPane>
+            <PullsMain leading={leading} />
+          </PullPane>
+        )}
       </Panel>
     </Group>
   );
@@ -57,35 +89,8 @@ function PullsLayout() {
 
 const noShortcuts = new Map<string, number>();
 
-/** The sidebar's panel, on either tab. */
-function SidebarPanel({
-  sidebar,
-  selectedId,
-  shortcuts,
-}: {
-  sidebar: ReturnType<typeof useSidebarCollapse>;
-  selectedId: string | null;
-  shortcuts: Map<string, number>;
-}) {
-  return (
-    <Panel
-      id="sidebar"
-      collapsible
-      onResize={sidebar.onResize}
-      defaultSize={248}
-      minSize={200}
-      maxSize={420}
-      groupResizeBehavior="preserve-pixel-size"
-    >
-      <ErrorBoundary what="the sidebar">
-        <Sidebar selectedId={selectedId} shortcuts={shortcuts} onToggle={sidebar.toggle} />
-      </ErrorBoundary>
-    </Panel>
-  );
-}
-
-/** The Worktrees tab: the sidebar, the changed files and the diff of the worktree picked. */
-function WorktreesLayout() {
+/** The worktree picked on the Worktrees tab, and its ⌘1–⌘9 and ⌥↑ / ⌥↓ (while `active`). */
+function useWorktreeSelection(active: boolean) {
   const repos = useRepos();
   const selectedId = useStore((s) => s.selectedWorktreeId);
   const collapsedRepos = useStore((s) => s.collapsedRepos);
@@ -102,25 +107,48 @@ function WorktreesLayout() {
 
   const ordered = useMemo(() => orderedWorktrees(repos.data ?? [], collapsedRepos), [repos.data, collapsedRepos]);
   const shortcuts = useMemo(() => new Map(ordered.slice(0, 9).map((w, i) => [w.id, i + 1])), [ordered]);
-  useWorktreeHotkeys(ordered, worktree?.id);
+  useWorktreeHotkeys(active ? ordered : noWorktrees, worktree?.id);
+  return { repo: selection?.repo, worktree, shortcuts, loading: repos.isPending };
+}
 
-  const { defaultLayout, onLayoutChanged } = useDefaultLayout({ id: "main-layout", storage: localStorage });
-  const sidebar = useSidebarCollapse("files");
+const noWorktrees: Worktree[] = [];
 
+/**
+ * A worktree on the Worktrees tab: its pull request's view, opened on Files changed, when its
+ * branch has one; otherwise its review alone.
+ */
+function WorktreeMain({
+  repo,
+  worktree,
+  loading,
+  sidebarCollapsed,
+  onToggleSidebar,
+  leading,
+}: {
+  repo: Repo | undefined;
+  worktree: Worktree | undefined;
+  loading: boolean;
+  sidebarCollapsed: boolean;
+  onToggleSidebar: () => void;
+  leading: ReactNode;
+}) {
+  const { pull } = useBranchState(repo, worktree);
+  const slug = pull && /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/\d+/.exec(pull.url)?.[1];
+  const review = <ReviewGroup repo={repo} worktree={worktree} loading={loading} sidebarCollapsed={sidebarCollapsed} onToggleSidebar={onToggleSidebar} />;
+  if (!repo || !worktree || !pull || !slug) return review;
   return (
-    <Group
-      groupRef={sidebar.groupRef}
-      orientation="horizontal" defaultLayout={defaultLayout} onLayoutChanged={onLayoutChanged} className="h-full">
-      <SidebarPanel sidebar={sidebar} selectedId={worktree?.id ?? null} shortcuts={shortcuts} />
-      <ResizeHandle />
-      <ReviewPanels
-        repo={selection?.repo}
-        worktree={worktree}
-        loading={repos.isPending}
-        sidebarCollapsed={sidebar.collapsed}
-        onToggleSidebar={sidebar.toggle}
-      />
-    </Group>
+    <PullPane>
+      <WorktreePull key={worktree.id} repo={slug} number={pull.number} checkedOut={{ repo, worktree }} leading={leading} fallback={review} />
+    </PullPane>
+  );
+}
+
+/** Where a pull request's view loads. */
+function PullPane({ children }: { children: ReactNode }) {
+  return (
+    <ErrorBoundary what="the pull request">
+      <Suspense fallback={<div data-tauri-drag-region className="h-full bg-bg" />}>{children}</Suspense>
+    </ErrorBoundary>
   );
 }
 
@@ -128,7 +156,7 @@ function WorktreesLayout() {
  * The worktree sidebar can be hidden with its titlebar button, View > Toggle Sidebar (⌘S), or by
  * dragging its edge past the minimum width. Whether it's hidden is saved with the panel layout.
  */
-function useSidebarCollapse(beside: "files" | "pull") {
+function useSidebarCollapse() {
   const groupRef = useGroupRef();
   const [collapsed, setCollapsed] = useState(false);
   /** The sidebar's width (% of the window) before it was hidden. */
@@ -137,8 +165,8 @@ function useSidebarCollapse(beside: "files" | "pull") {
     setCollapsed(size.inPixels === 0);
     if (size.inPixels > 0) lastSize.current = size.asPercentage;
   }, []);
-  // Hiding gives the width to the diff (or the pull request), not the file list next to it, and
-  // showing takes it back.
+  // Hiding gives the width to what's beside the sidebar (the diff, as the file list keeps its
+  // width), and showing takes it back.
   const toggle = useCallback(() => {
     const group = groupRef.current;
     if (!group) return;
@@ -147,9 +175,8 @@ function useSidebarCollapse(beside: "files" | "pull") {
     const size = sidebar > 0 ? 0 : (lastSize.current ?? (248 / window.innerWidth) * 100);
     // The file list's header makes room for the traffic lights in the same frame it moves under them.
     flushSync(() => setCollapsed(size === 0));
-    const widest = beside === "files" ? "diff" : "pull";
-    group.setLayout({ ...layout, sidebar: size, [widest]: layout[widest] + sidebar - size });
-  }, [groupRef, beside]);
+    group.setLayout({ ...layout, sidebar: size, main: layout.main + sidebar - size });
+  }, [groupRef]);
   useEffect(() => onToggleSidebar(toggle), [toggle]);
   return { groupRef, collapsed, onResize, toggle };
 }
