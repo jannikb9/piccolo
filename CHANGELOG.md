@@ -5,6 +5,15 @@ installed version when it offers an update, and the release's GitHub page shows 
 release needs a `## <version> — <date>` section before `scripts/release.sh` publishes it. Keep
 each entry on one line, as both show line breaks as they are.
 
+## 2.0.0 — 2026-12-08
+
+- **Everything is a pull request**: agents open a local pull request for their branch with `piccolo pr create`, giving it a title and a description, and change, show or close it with `pr edit`, `pr view` and `pr close`. Local pull requests are listed first in the sidebar and laid out like GitHub's: the description on Conversation, the review on Files changed.
+- **GitHub pull requests in the sidebar**: yours, the ones waiting for your review and the ones you're involved in are listed under the local ones. Once a branch has a pull request on GitHub, that one is listed instead, and a checked-out pull request is reviewed in its Files changed tab.
+- **Clean Up Worktrees**: File › Clean Up Worktrees… (⇧⌘K) lists every worktree with where its pull request stands, and deletes the merged or closed ones at once.
+- **A refreshed look**: larger titles, counters in pills, GitHub's coral underline under the active tab, a Files / Comments switch, status pills on files, a green Viewed check, and who opened a pull request in its description's header.
+- **Merged means merged**: a pull request counts as merged only when it has the branch's latest commit, and stacked branches are compared with the branch they go into.
+- **piccolo:// links open GitHub pull requests**, ⌘S shows or hides the sidebar, and a separator typed after a line break in a comment becomes a horizontal rule.
+
 ## 1.3.3 — 2026-11-05
 
 - **Syntax highlighting survives expanding**: showing unmodified lines no longer breaks highlighting when import changes are hidden. Expanding such a file now brings its import changes back, so the lines stay aligned.
