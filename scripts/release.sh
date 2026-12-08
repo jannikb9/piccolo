@@ -89,5 +89,23 @@ tarball="$bundle/macos/Piccolo.app.tar.gz"
 node scripts/release-files.mjs "$version" "$tarball" "$bundle"
 
 git push origin HEAD
-gh release create "$tag" "$zip" "$tarball" "$bundle/latest.json" \
-  --title "Piccolo $version" --notes-file "$bundle/notes.md" --target "$(git rev-parse HEAD)"
+
+# gh drafts the release, uploads the files and only then publishes it; when an upload fails it
+# deletes the draft. So a dropped connection leaves nothing behind, and the upload can simply
+# start over, without building and signing again.
+tries=3
+try=1
+until gh release create "$tag" "$zip" "$tarball" "$bundle/latest.json" \
+  --title "Piccolo $version" --notes-file "$bundle/notes.md" --target "$(git rev-parse HEAD)"; do
+  # Published after all (the connection dropped after GitHub had it): nothing left to do.
+  if gh release view "$tag" >/dev/null 2>&1; then
+    break
+  fi
+  if [ "$try" -ge "$tries" ]; then
+    echo "Uploading the release failed $tries times. The build is still in $bundle: run this script's last gh release create command by hand to publish it." >&2
+    exit 1
+  fi
+  try=$((try + 1))
+  echo "Uploading the release failed. Trying again in 10 seconds ($try of $tries)…" >&2
+  sleep 10
+done
