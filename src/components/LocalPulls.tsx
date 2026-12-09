@@ -1,7 +1,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { GitMerge, GitPullRequest, GitPullRequestClosed } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { queryClient, useSessions, useWorktreeOverview, type WorktreeEntry, type WorktreeState } from "../lib/queries";
+import { queryClient, useSessions, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry, type WorktreeState } from "../lib/queries";
 import { cn, timeAgo } from "../lib/utils";
 import { Section } from "../pulls/components/Sidebar";
 import { useStore as usePullsStore } from "../pulls/store";
@@ -20,7 +20,7 @@ export type LocalItem = WorktreeEntry & { local: NonNullable<WorktreeEntry["loca
 /**
  * The local pull requests the sidebar lists, newest first, matching `filter`: open ones whose
  * branch is checked out in a worktree. Once the branch has a pull request on GitHub, that one is
- * listed instead, among the GitHub ones (`useAdoptGithubPulls`).
+ * listed instead, among the GitHub ones, and the local one is closed (`useAdoptGithubPulls`).
  */
 export function useLocalItems(filter = "") {
   const { loading, entries } = useWorktreeOverview();
@@ -37,18 +37,27 @@ export function useLocalItems(filter = "") {
   return { loading, items, entries };
 }
 
-/** A local pull request's branch got a pull request on GitHub: it's listed with the GitHub ones from then on. */
+/**
+ * A local pull request's branch got a pull request on GitHub: it's listed with the GitHub ones from
+ * then on, and the local one is closed, so it stays out of the local ones whatever becomes of the
+ * GitHub one.
+ */
 function useAdoptGithubPulls(entries: WorktreeEntry[]) {
   const add = usePullsStore((s) => s.add);
+  const { mutate: close } = useSetLocalPullClosed();
   const adopted = entries.flatMap((e) => {
-    const slug = e.local && e.github?.state === "open" ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\//.exec(e.github.url)?.[1] : undefined;
-    return slug ? [`${slug}#${e.github!.number}`] : [];
+    const slug = e.local && !e.local.closed && e.github?.state === "open" ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\//.exec(e.github.url)?.[1] : undefined;
+    return slug ? [`${e.local!.id}:${slug}#${e.github!.number}`] : [];
   });
   const key = adopted.join(" ");
   useEffect(() => {
     const added = usePullsStore.getState().added;
-    for (const pull of key.split(" ").filter(Boolean)) if (!added.includes(pull)) add(pull);
-  }, [key, add]);
+    for (const item of key.split(" ").filter(Boolean)) {
+      const [id, pull] = [Number(item.slice(0, item.indexOf(":"))), item.slice(item.indexOf(":") + 1)];
+      if (!added.includes(pull)) add(pull);
+      close({ id, closed: true });
+    }
+  }, [key, add, close]);
 }
 
 /** The sidebar's first section: pull requests agents opened on this computer. */

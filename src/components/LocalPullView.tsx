@@ -1,9 +1,9 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Laptop, MessageSquare, Pencil, Undo2, X } from "lucide-react";
+import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Laptop, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queryClient, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
 import { agentLabel, cn, timeAgo } from "../lib/utils";
-import { GitHubMark, TabButton, type Tab } from "../pulls/components/PullView";
+import { DiscussionIcon, GitHubMark, TabButton, type Tab } from "../pulls/components/PullView";
 import { CopyButton, IconButton, Skeleton, Tooltip } from "../pulls/components/ui";
 import { useShortcut } from "../pulls/lib/shortcuts";
 import type { LocalPull } from "../types";
@@ -13,8 +13,8 @@ import { PullAgentActions, PullDiffControls, PullReview } from "./PullReview";
 
 /**
  * A local pull request, laid out as a GitHub one: its title and actions, its branch with the
- * agents, and Conversation (its description) and Files changed (the worktree's review), which it
- * opens on. `leading` goes first in the header: with the sidebar hidden, the button to show it.
+ * agents, and Overview (its description), which it opens on as a GitHub one does, and Files
+ * changed (the worktree's review). `leading` goes first in the header: with the sidebar hidden, the button to show it.
  */
 export function LocalPullView({ id, leading }: { id: number; leading?: ReactNode }) {
   return (
@@ -29,7 +29,7 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
   const locals = useLocalPulls();
   const entry = overview.entries.find((e) => e.local?.id === id);
   const pull = entry?.local ?? locals.data?.find((l) => l.id === id);
-  const [tab, setTab] = useState<Tab>("files");
+  const [tab, setTab] = useState<Tab>("conversation");
   const [editing, setEditing] = useState(false);
   useShortcut("f", () => setTab((t) => (t === "files" ? "conversation" : "files")), !!pull);
   const setClosed = useSetLocalPullClosed();
@@ -79,7 +79,7 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
       )}
       {pull && (
         <nav className="@container flex shrink-0 items-center gap-1 border-b border-border-subtle px-5">
-          <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")} icon={<MessageSquare size={14} />} label="Conversation" />
+          <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")} icon={<DiscussionIcon />} label="Overview" />
           <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" />
           {tab === "files" && entry && (
             <span className="ml-auto flex shrink-0 items-center gap-2">

@@ -198,7 +198,13 @@ export function useWorktreeOverview(): { loading: boolean; entries: WorktreeEntr
   const repos = useQuery({ queryKey: keys.repos, queryFn: api.listRepos }, queryClient);
   const locals = useLocalPulls();
   const list = repos.data ?? NO_REPOS;
-  const pulls = useQueries({ queries: list.map(pullRequestsQuery) }, queryClient);
+  // A repository with an open local pull request is asked every minute, so one moved to GitHub
+  // (an agent ran `gh pr create`) soon leaves the local ones.
+  const moving = new Set(locals.data?.filter((l) => !l.closed).map((l) => l.repo));
+  const pulls = useQueries(
+    { queries: list.map((repo) => ({ ...pullRequestsQuery(repo), refetchInterval: moving.has(repo.id) ? 60_000 : false })) },
+    queryClient,
+  );
   const worktrees = list.flatMap((repo, i) =>
     repo.worktrees.map((worktree) => {
       const found = pulls[i]?.data?.[worktree.branch ?? ""];
