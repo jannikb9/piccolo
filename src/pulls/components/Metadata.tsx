@@ -1,9 +1,9 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Check, LoaderCircle, Tag, UserPlus, X } from "lucide-react";
+import { Check, LoaderCircle, Plus, Tag, UserPlus, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useAssignSelf, useRepoLabels, useToggleLabel } from "../lib/queries";
 import { cn } from "../lib/utils";
-import type { Label, PullDetail } from "../types";
+import type { Label, PullDetail, RepoLabel } from "../types";
 import { LinearLinks, useLinearIssues } from "./Linear";
 import { Avatar, LabelChip, Tooltip } from "./ui";
 
@@ -44,6 +44,7 @@ export function PeopleAndLabels({ pull }: { pull: PullDetail }) {
           </span>
         ))}
         <LabelPicker pull={pull} onToggle={(label, add) => toggle.mutate({ label, add })} />
+        {pull.canEdit && <QuickLabels pull={pull} onAdd={(label) => toggle.mutate({ label, add: true })} />}
         <span className="mx-1 h-4 w-px bg-border-subtle" />
         {pull.assignees.length > 0 && (
           <span
@@ -90,6 +91,37 @@ export function PeopleAndLabels({ pull }: { pull: PullDetail }) {
       {error && <p className="selectable text-[12px] text-del">Couldn't change it on GitHub: {error.message ?? String(error)}</p>}
     </div>
   );
+}
+
+/** How many of the repository's most used labels are offered to add in a click. */
+const QUICK_LABELS = 3;
+
+/**
+ * The repository's most used labels (on its last 100 pull requests) that the pull request hasn't
+ * got, to add in a click.
+ */
+function QuickLabels({ pull, onAdd }: { pull: PullDetail; onAdd: (label: RepoLabel) => void }) {
+  const labels = useRepoLabels(pull.repo, pull.labels, true).data;
+  const top = useMemo(() => {
+    const applied = new Set(pull.labels.map((l) => l.id));
+    return (labels ?? [])
+      .filter((l) => l.uses > 1 && !applied.has(l.id))
+      .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name))
+      .slice(0, QUICK_LABELS);
+  }, [labels, pull.labels]);
+  return top.map((label) => (
+    <Tooltip key={label.id} label={`Add ${label.name} · on ${label.uses} of the last 100 pull requests`}>
+      <button
+        type="button"
+        onClick={() => onAdd(label)}
+        className="inline-flex h-6 items-center gap-1.5 rounded-full border border-dashed border-border px-2 text-[11.5px] text-fg-subtle hover:border-fg-faint hover:bg-bg-hover hover:text-fg"
+      >
+        <Plus size={11} />
+        <span className="size-2 rounded-full" style={{ background: `#${label.color}` }} />
+        {label.name}
+      </button>
+    </Tooltip>
+  ));
 }
 
 /**

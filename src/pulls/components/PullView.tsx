@@ -12,10 +12,11 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   Layers,
+  Pencil,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openLink } from "../lib/api";
-import { removePull, usePullDetail, usePullLists } from "../lib/queries";
+import { removePull, useEditPull, usePullDetail, usePullLists } from "../lib/queries";
 import { useShortcut } from "../lib/shortcuts";
 import { summarizeChecks, summarizeMerge, summarizeReviews, summarizeThreads, toneText, type Tone } from "../lib/status";
 import { ago, cn, plural } from "../lib/utils";
@@ -28,6 +29,7 @@ import { ConversationProvider } from "./Reply";
 import { Actions } from "./Actions";
 import { PeopleAndLabels } from "./Metadata";
 import { Html } from "./Html";
+import { Markdown } from "../../components/Markdown";
 import { Previews } from "./Previews";
 import { Files } from "./Files";
 import { StackMap } from "./StackMap";
@@ -105,11 +107,11 @@ export function PullView({
             <ArrowLeft size={14} />
           </IconButton>
         )}
-        <Tooltip label={pull?.title ?? ""}>
-          <h1 className="selectable min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg">
-            {pull?.title} <span className="font-normal text-fg-faint">#{number}</span>
-          </h1>
-        </Tooltip>
+        {pull ? (
+          <HeaderTitle pull={pull} />
+        ) : (
+          <h1 className="min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg-faint">#{number}</h1>
+        )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {pull && <Actions pull={pull} />}
           {pull && <span className="mx-1 h-4 w-px bg-border-subtle" />}
@@ -196,6 +198,65 @@ export function DiscussionIcon({ size = 14 }: { size?: number }) {
 }
 
 export type Tab = "conversation" | "files";
+
+/** The title, with a pencil to edit it in place where the signed-in user may: ↵ saves, Esc cancels. */
+function HeaderTitle({ pull }: { pull: PullDetail }) {
+  const [editing, setEditing] = useState(false);
+  const [title, setTitle] = useState(pull.title);
+  const edit = useEditPull(pull);
+  const start = () => {
+    setTitle(pull.title);
+    setEditing(true);
+  };
+  const save = () => {
+    const next = title.trim();
+    if (next && next !== pull.title) edit.mutate({ title: next });
+    setEditing(false);
+  };
+  if (editing)
+    return (
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <input
+          autoFocus
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onFocus={(e) => e.target.select()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") save();
+            else if (e.key === "Escape") setEditing(false);
+          }}
+          aria-label="Title"
+          className="h-8 min-w-0 flex-1 rounded-md border border-border bg-bg px-2.5 text-[15px] font-semibold text-fg outline-none focus:border-accent"
+        />
+        <button type="button" onClick={() => setEditing(false)} className="h-7 shrink-0 rounded-md px-3 text-[12px] font-medium text-fg-muted hover:bg-bg-hover hover:text-fg">
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={save}
+          disabled={!title.trim()}
+          className="h-7 shrink-0 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-fg hover:bg-primary-hover disabled:opacity-50"
+        >
+          Save
+        </button>
+      </span>
+    );
+  return (
+    <span className="group/title flex min-w-0 items-center gap-1">
+      <Tooltip label={pull.title}>
+        <h1 className="selectable min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg">
+          {pull.title} <span className="font-normal text-fg-faint">#{pull.number}</span>
+        </h1>
+      </Tooltip>
+      {pull.canEdit && (
+        <IconButton label="Edit the title" onClick={start} className="shrink-0 opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100">
+          <Pencil size={14} />
+        </IconButton>
+      )}
+      {edit.isError && <span className="shrink-0 text-[12px] text-del">Couldn't change the title</span>}
+    </span>
+  );
+}
 
 function Detail({
   pull,
@@ -400,17 +461,42 @@ function ReviewerFaces({ pull }: { pull: PullDetail }) {
   );
 }
 
+/**
+ * The description, cut short when long. Where the signed-in user may, a pencil edits its Markdown in
+ * place: ⌘↩ saves, Esc cancels.
+ */
 function Description({ pull }: { pull: PullDetail }) {
   const body = pull.body.replace(/<!--[\s\S]*?-->/g, "").trim();
   const long = body.length > 900 || body.split("\n").length > 18;
   const [expanded, setExpanded] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const edit = useEditPull(pull);
+  if (editing)
+    return (
+      <DescriptionEditor
+        body={pull.body}
+        onCancel={() => setEditing(false)}
+        onSave={(next) => {
+          if (next !== pull.body) edit.mutate({ body: next });
+          setEditing(false);
+        }}
+      />
+    );
   return (
     <section>
-      <div className="relative rounded-lg border border-border-subtle bg-bg-raised p-4">
+      <div className="group/description relative rounded-lg border border-border-subtle bg-bg-raised p-4">
+        {pull.canEdit && (
+          <span className="absolute top-2 right-2 z-10 opacity-0 group-hover/description:opacity-100 focus-within:opacity-100">
+            <IconButton label="Edit the description" onClick={() => setEditing(true)}>
+              <Pencil size={14} />
+            </IconButton>
+          </span>
+        )}
         {body ? (
           <>
             <div className={cn(long && !expanded && "max-h-72 overflow-hidden")}>
-              <Html html={pull.bodyHtml} className="text-fg-muted" />
+              {/* Just edited, it shows from its Markdown until GitHub renders it. */}
+              {pull.bodyHtml ? <Html html={pull.bodyHtml} className="text-fg-muted" /> : <Markdown text={body} className="text-fg-muted" />}
             </div>
             {long && (
               <button
@@ -428,6 +514,45 @@ function Description({ pull }: { pull: PullDetail }) {
         ) : (
           <p className="text-[12.5px] text-fg-faint italic">No description.</p>
         )}
+      </div>
+      {edit.isError && <p className="selectable mt-1.5 text-[12px] text-del">Couldn't change the description: {edit.error.message ?? String(edit.error)}</p>}
+    </section>
+  );
+}
+
+/** The description's Markdown as GitHub has it, comments and all, in a plain field. */
+function DescriptionEditor({ body, onCancel, onSave }: { body: string; onCancel: () => void; onSave: (body: string) => void }) {
+  const [text, setText] = useState(body);
+  return (
+    <section
+      className="space-y-2.5 rounded-lg border border-border-subtle bg-bg-raised p-4"
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && e.metaKey) {
+          e.preventDefault();
+          onSave(text);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          onCancel();
+        }
+      }}
+    >
+      <textarea
+        autoFocus
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder="What changed and why, in Markdown"
+        aria-label="Description"
+        rows={Math.min(28, Math.max(8, text.split("\n").length + 1))}
+        className="w-full resize-y rounded-md border border-border bg-bg px-3 py-2 font-mono text-[12.5px] leading-5 text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+      />
+      <div className="flex items-center justify-end gap-2">
+        <span className="mr-auto text-[11.5px] text-fg-faint">⌘↩ saves · Esc cancels</span>
+        <button type="button" onClick={onCancel} className="h-7 rounded-md px-3 text-[12px] font-medium text-fg-muted hover:bg-bg-hover hover:text-fg">
+          Cancel
+        </button>
+        <button type="button" onClick={() => onSave(text)} className="h-7 rounded-md bg-primary px-3 text-[12px] font-medium text-primary-fg hover:bg-primary-hover">
+          Save
+        </button>
       </div>
     </section>
   );

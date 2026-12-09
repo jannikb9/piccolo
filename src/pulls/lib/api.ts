@@ -125,6 +125,7 @@ export type MutationName =
   | "unassign"
   | "addLabels"
   | "removeLabels"
+  | "editPull"
   | "markReady"
   | "convertToDraft"
   | "close"

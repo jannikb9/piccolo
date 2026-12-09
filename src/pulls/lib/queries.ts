@@ -5,7 +5,7 @@ import { readFailures } from "./failures";
 import { stackBelow } from "./stacks";
 import type { MergeMessage } from "./mergeMessage";
 import { pullKey, useStore } from "../store";
-import type { Check, Comment, Label, MergeMethod, PullDetail, PullLists, PullSummary, ReactionContent, Reference } from "../types";
+import type { Check, Comment, Label, MergeMethod, RepoLabel, PullDetail, PullLists, PullSummary, ReactionContent, Reference } from "../types";
 import {
   fetchCommitFiles,
   fetchPullCommits,
@@ -211,10 +211,11 @@ export function useRefreshFromMenu() {
   useEffect(() => onRefresh(() => queryClient.invalidateQueries()), []);
 }
 
-const LABELS_CACHE = "piccolo.pulls.labels";
+// Version 2 has how often each label is used.
+const LABELS_CACHE = "piccolo.pulls.labels.2";
 const DAY = 24 * 60 * 60_000;
 
-type CachedLabels = Record<string, { labels: Required<Label>[]; at: number }>;
+type CachedLabels = Record<string, { labels: RepoLabel[]; at: number }>;
 
 function cachedLabels(): CachedLabels {
   try {
@@ -224,7 +225,7 @@ function cachedLabels(): CachedLabels {
   }
 }
 
-async function fetchAndCacheLabels(repo: string): Promise<Required<Label>[]> {
+async function fetchAndCacheLabels(repo: string): Promise<RepoLabel[]> {
   const labels = await fetchRepoLabels(repo);
   try {
     localStorage.setItem(LABELS_CACHE, JSON.stringify({ ...cachedLabels(), [repo]: { labels, at: Date.now() } }));
@@ -296,6 +297,22 @@ export function useToggleLabel(pull: PullDetail) {
     (p, { label, add }) => ({
       ...p,
       labels: add ? [...p.labels.filter((l) => l.id !== label.id), label].sort((a, b) => a.name.localeCompare(b.name)) : p.labels.filter((l) => l.id !== label.id),
+    }),
+  );
+}
+
+/**
+ * Changes the pull request's title and/or description on GitHub. Until GitHub renders the new
+ * description, it's shown from its Markdown (`bodyHtml` is emptied).
+ */
+export function useEditPull(pull: PullDetail) {
+  return useChange(
+    pull,
+    (edit: { title?: string; body?: string }) => githubMutation("editPull", { id: pull.id, ...edit }),
+    (p, edit) => ({
+      ...p,
+      ...(edit.title !== undefined && { title: edit.title }),
+      ...(edit.body !== undefined && { body: edit.body, bodyHtml: "" }),
     }),
   );
 }

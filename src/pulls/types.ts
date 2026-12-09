@@ -32,6 +32,9 @@ export type MergeState = "clean" | "blocked" | "dirty" | "behind" | "unstable" |
 /** A label; `id` is only fetched where it can be changed. */
 export type Label = { id?: string; name: string; color: string; description?: string | null };
 
+/** A repository's label, with how many of its last 100 pull requests have it. */
+export type RepoLabel = Required<Label> & { uses: number };
+
 /** A pull request as the sidebar lists it. */
 export type PullSummary = {
   id: string;

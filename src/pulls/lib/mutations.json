@@ -14,5 +14,6 @@
   "unresolveThread": "mutation($thread: ID!) { unresolveReviewThread(input: { threadId: $thread }) { clientMutationId } }",
   "addReaction": "mutation($id: ID!, $content: ReactionContent!) { addReaction(input: { subjectId: $id, content: $content }) { clientMutationId } }",
   "removeReaction": "mutation($id: ID!, $content: ReactionContent!) { removeReaction(input: { subjectId: $id, content: $content }) { clientMutationId } }",
-  "merge": "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!, $headline: String, $body: String) { mergePullRequest(input: { pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head, commitHeadline: $headline, commitBody: $body }) { clientMutationId } }"
+  "merge": "mutation($id: ID!, $method: PullRequestMergeMethod!, $head: GitObjectID!, $headline: String, $body: String) { mergePullRequest(input: { pullRequestId: $id, mergeMethod: $method, expectedHeadOid: $head, commitHeadline: $headline, commitBody: $body }) { clientMutationId } }",
+  "editPull": "mutation($id: ID!, $title: String, $body: String) { updatePullRequest(input: { pullRequestId: $id, title: $title, body: $body }) { clientMutationId } }"
 }

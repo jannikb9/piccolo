@@ -6,6 +6,7 @@ import type {
   FileStatus,
   PullCommit,
   Label,
+  RepoLabel,
   CommitMessages,
   MergeMethod,
   MergeState,
@@ -685,8 +686,17 @@ query($owner: String!, $name: String!, $after: String) {
 
 type LabelsPage = { repository: { labels: { nodes: Required<Label>[]; pageInfo: { hasNextPage: boolean; endCursor: string | null } } } | null };
 
-/** Every label of `repo`, by name. */
-export async function fetchRepoLabels(repo: string): Promise<Required<Label>[]> {
+const LABEL_USE_QUERY = `
+query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(last: 100) { nodes { labels(first: 20) { nodes { id } } } }
+  }
+}`;
+
+type LabelUsePage = { repository: { pullRequests: { nodes: { labels: { nodes: { id: string }[] } }[] } } | null };
+
+/** Every label of `repo`, by name, with how many of its last 100 pull requests have it. */
+export async function fetchRepoLabels(repo: string): Promise<RepoLabel[]> {
   const [owner, name] = repo.split("/");
   const labels: Required<Label>[] = [];
   let after: string | null = null;
@@ -699,7 +709,11 @@ export async function fetchRepoLabels(repo: string): Promise<Required<Label>[]> 
     if (!found.pageInfo.hasNextPage || !found.pageInfo.endCursor) break;
     after = found.pageInfo.endCursor;
   }
-  return labels;
+  // Without the counts the labels are still worth having.
+  const uses = new Map<string, number>();
+  const recent = await githubQuery<LabelUsePage>(LABEL_USE_QUERY, { owner, name }).catch(() => null);
+  for (const pull of recent?.repository?.pullRequests.nodes ?? []) for (const { id } of pull.labels.nodes) uses.set(id, (uses.get(id) ?? 0) + 1);
+  return labels.map((label) => ({ ...label, uses: uses.get(label.id) ?? 0 }));
 }
 
 type RawReference =
