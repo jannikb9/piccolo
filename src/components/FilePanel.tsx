@@ -112,13 +112,14 @@ function TabButton({
       title={label}
       onClick={() => onSelect(tab)}
       className={cn(
-        "flex h-7 min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1.5 text-[12.5px] font-medium transition-colors",
+        "flex h-7 min-w-0 flex-auto items-center justify-center gap-1 rounded-md px-1.5 text-[12.5px] font-medium transition-colors",
         active ? "bg-bg-active font-semibold text-fg" : "text-fg-subtle hover:bg-bg-hover hover:text-fg-muted",
       )}
     >
-      {/* Both labels need about 170px; with less, both tabs show their icon instead. */}
-      <Icon aria-hidden className="size-3.5 @min-[176px]:hidden" />
-      <span className="sr-only @min-[176px]:not-sr-only">{label}</span>
+      {/* Each tab is as wide as it needs, and both labels with their counts and the new-comment dot
+          need about 185px; with less, both tabs show their icon instead. */}
+      <Icon aria-hidden className="size-3.5 @min-[190px]:hidden" />
+      <span className="sr-only @min-[190px]:not-sr-only">{label}</span>
       <span
         className={cn(
           "tabular shrink-0 rounded-full px-1.5 text-[11px] font-medium text-fg-subtle",

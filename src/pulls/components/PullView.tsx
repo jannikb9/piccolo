@@ -149,7 +149,7 @@ export function PullView({
       {pull && (
         <nav className="@container flex shrink-0 items-center gap-1 border-b border-border-subtle px-5">
           <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")} icon={<DiscussionIcon />} label="Overview" />
-          <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={pull.changedFiles} />
+          <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={pull.changedFiles} lines={pull} />
           {review && local.repo && local.worktree && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
               <PullDiffControls repo={local.repo} worktree={local.worktree} />
@@ -321,7 +321,22 @@ function Detail({
   );
 }
 
-export function TabButton({ active, onClick, icon, label, count }: { active: boolean; onClick: () => void; icon: ReactNode; label: string; count?: number }) {
+/** A tab; Files changed has its number of files in a bubble and its lines added and removed after it. */
+export function TabButton({
+  active,
+  onClick,
+  icon,
+  label,
+  count,
+  lines,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: ReactNode;
+  label: string;
+  count?: number;
+  lines?: { additions: number; deletions: number };
+}) {
   return (
     <Tooltip label={`${active ? label : `Show ${label.toLowerCase()}`} · F`}>
       <button
@@ -335,6 +350,11 @@ export function TabButton({ active, onClick, icon, label, count }: { active: boo
         <span className={active ? "text-fg-muted" : "text-fg-faint"}>{icon}</span>
         {label}
         {count !== undefined && <span className="tabular rounded-full bg-bg-active px-1.5 text-[11.5px] text-fg-subtle">{count.toLocaleString()}</span>}
+        {lines && (
+          <span className="tabular text-[11.5px] font-normal">
+            <span className="text-add">+{lines.additions.toLocaleString()}</span> <span className="text-del">−{lines.deletions.toLocaleString()}</span>
+          </span>
+        )}
       </button>
     </Tooltip>
   );
@@ -363,9 +383,7 @@ function Title({ pull }: { pull: PullDetail }) {
           <span>opened {ago(pull.createdAt)}</span>
         </span>
         <span className="tabular">
-          {plural(pull.commitCount, "commit")} · {plural(pull.changedFiles, "file")} · <span className="text-add">+{pull.additions}</span>{" "}
-          <span className="text-del">−{pull.deletions}</span>
-        </span>
+{plural(pull.commitCount, "commit")}</span>
         {pull.headCommit && <span className="text-fg-faint">last push {ago(pull.headCommit.date)}</span>}
         {pull.stack && (
           <Tooltip label="Show the stack">

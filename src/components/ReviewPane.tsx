@@ -8,16 +8,16 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
-import { useBranchState, useChangedFiles, useDiffScope } from "../lib/queries";
-import { cn, scopeKey, totals } from "../lib/utils";
-import { useDiffOptions, useStore } from "../store";
+import { useBranchState, useDiffScope } from "../lib/queries";
+import { cn, scopeKey } from "../lib/utils";
+import { useStore } from "../store";
 import type { ChangedFile, DiffLayout, DiffPatch, DiffScope, GeneralThread, Repo, Thread, Worktree } from "../types";
 import { CommitPicker } from "./CommitPicker";
 import { BranchComments } from "./Comments";
 import { DiffView, type DiffViewHandle } from "./DiffView";
 import { PushButton } from "./PushButton";
 import { AddressButton, AgentsButton, ReviewButton } from "./SessionList";
-import { CheckBox, DiffCount, Skeleton, Tooltip } from "./ui";
+import { CheckBox, Skeleton, Tooltip } from "./ui";
 
 export function ReviewPane({
   repo,
@@ -143,22 +143,14 @@ export function AgentActions({ worktree }: { worktree: Worktree }) {
 }
 
 /**
- * What the diff of a worktree shows, as its toolbar has it: its size (where there's room), its
- * layout and what it hides, which changes, and pushing them.
+ * What the diff of a worktree shows, as its toolbar has it: its layout and what it hides, which
+ * changes, and pushing them. Its size is on the Files changed tab.
  */
 export function DiffControls({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
   const { base } = useBranchState(repo, worktree);
   const scope = useDiffScope(worktree, base);
-  const files = useChangedFiles(worktree, base, scope, useDiffOptions()).data ?? [];
-  const { additions, deletions } = totals(files);
   return (
     <>
-      <span className="pointer-events-none hidden shrink-0 items-center gap-2 text-[12px] text-fg-subtle @3xl:flex">
-        <span className="tabular">
-          {files.length} {files.length === 1 ? "file" : "files"}
-        </span>
-        <DiffCount additions={additions} deletions={deletions} />
-      </span>
       <DiffOptions />
       <CommitPicker worktree={worktree} base={base} scope={scope} />
       <PushButton repo={repo} worktree={worktree} />

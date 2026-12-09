@@ -7,7 +7,7 @@ import { DiscussionIcon, GitHubMark, TabButton, type Tab } from "../pulls/compon
 import { CopyButton, IconButton, Skeleton, Tooltip } from "../pulls/components/ui";
 import { useShortcut } from "../pulls/lib/shortcuts";
 import { plural } from "../pulls/lib/utils";
-import type { DiffOptions, LocalPull } from "../types";
+import type { ChangedFile, DiffOptions, LocalPull } from "../types";
 import { AgentIcon } from "./AgentIcon";
 import { Markdown } from "./Markdown";
 import { PullAgentActions, PullDiffControls, PullReview } from "./PullReview";
@@ -86,7 +86,7 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
       {pull && (
         <nav className="@container flex shrink-0 items-center gap-1 border-b border-border-subtle px-5">
           <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")} icon={<DiscussionIcon />} label="Overview" />
-          <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={files?.length} />
+          <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={files?.length} lines={files && lineCounts(files)} />
           {tab === "files" && entry && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
               <PullDiffControls repo={entry.repo} worktree={entry.worktree} />
@@ -223,22 +223,19 @@ function Conversation({
 
 const ALL_CHANGES: DiffOptions = { ignoreWhitespace: false, hideImports: false };
 
-/**
- * How big it is, as GitHub's line says: the branch's commits, and the files and lines its review
- * shows (uncommitted changes included), then when it was last committed to.
- */
+/** Lines added and removed across the files the review shows. */
+const lineCounts = (files: ChangedFile[]) => ({
+  additions: files.reduce((n, f) => n + f.additions, 0),
+  deletions: files.reduce((n, f) => n + f.deletions, 0),
+});
+
+/** The branch's commits, as GitHub's line says, and when it was last committed to. */
 function Size({ entry }: { entry: WorktreeEntry }) {
   const commits = useCommits(entry.worktree, entry.base).data;
-  const files = useChangedFiles(entry.worktree, entry.base, "all", ALL_CHANGES).data;
-  if (!commits || !files) return null;
-  const additions = files.reduce((n, f) => n + f.additions, 0);
-  const deletions = files.reduce((n, f) => n + f.deletions, 0);
+  if (!commits) return null;
   return (
     <>
-      <span className="tabular">
-        {plural(commits.length, "commit")} · {plural(files.length, "file")} · <span className="text-add">+{additions}</span>{" "}
-        <span className="text-del">−{deletions}</span>
-      </span>
+      <span className="tabular">{plural(commits.length, "commit")}</span>
       {commits[0] && <span className="text-fg-faint">last commit {ago(commits[0].time)}</span>}
     </>
   );
