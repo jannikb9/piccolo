@@ -261,6 +261,20 @@ export function useSetLocalPullClosed() {
   );
 }
 
+/** Moves a local pull request to GitHub, see `api.createGithubPull`; resolves to its URL. */
+export function useCreateGithubPull() {
+  return useMutation(
+    {
+      mutationKey: ["createGithubPull"],
+      mutationFn: ({ id, worktree, base, draft }: { id: number; worktree: Worktree; base: string | null; draft: boolean }) =>
+        api.createGithubPull(id, worktree.path, base, draft),
+      onError: (error) => showError("Couldn't create the pull request on GitHub", String(error)),
+      onSettled: () => Promise.all([keys.localPulls, keys.repos, ["pulls"]].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+    },
+    queryClient,
+  );
+}
+
 /** The branch's own commits, newest first. */
 export function useCommits(worktree: Worktree | undefined, base: string | null) {
   return useQuery({

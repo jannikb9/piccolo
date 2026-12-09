@@ -60,6 +60,7 @@ pub fn run() {
             local_pulls::list_local_pulls,
             local_pulls::edit_local_pull,
             local_pulls::set_local_pull_closed,
+            local_pulls::create_github_pull,
             pulls::pull_requests,
             links::take_pull_links,
             links::open_pull,

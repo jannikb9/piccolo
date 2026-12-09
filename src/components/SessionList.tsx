@@ -320,7 +320,7 @@ function StatusIcon({ agent, state }: { agent: string; state: AgentState }) {
   );
 }
 
-const menuItem =
+export const menuItem =
   "flex h-8 cursor-default items-center gap-2 rounded px-2 outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-bg-hover data-[highlighted]:text-fg";
 const menuLabel = "px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-fg-faint";
 
@@ -333,7 +333,7 @@ const buttonPart = "flex items-center gap-1.5 px-2 outline-none hover:bg-bg-hove
  * (`onClick` is `null`), the whole button opens the menu; disabled, or without a menu, it's one
  * button.
  */
-function SplitButton({
+export function SplitButton({
   tooltip,
   disabled,
   onClick,

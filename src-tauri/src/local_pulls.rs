@@ -6,9 +6,10 @@
 //! besides those added by hand (repos.rs): opening one is how a repository becomes known.
 
 use crate::comments::{blocking, now_ms as now, sql, Store, Target};
-use crate::git::Result;
+use crate::git::{self, Result};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::Serialize;
+use std::path::Path;
 
 pub(crate) const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS local_pulls (
@@ -156,6 +157,43 @@ pub async fn set_local_pull_closed(id: i64, closed: bool) -> Result<LocalPull> {
     blocking(move || Store::open()?.set_local_pull_closed(id, closed)).await
 }
 
+/**
+ * Moves a local pull request to GitHub: pushes the branch from the worktree at `path`, opens a
+ * pull request into `base` (the repository's default branch when `None`) with the same title and
+ * description, a draft if asked, and closes the local one. Resolves to the new pull request's URL.
+ */
+#[tauri::command]
+pub async fn create_github_pull(id: i64, path: String, base: Option<String>, draft: bool) -> Result<String> {
+    blocking(move || {
+        let store = Store::open()?;
+        let pull = store.local_pull_by_id(id)?;
+        let wt = Path::new(&path);
+        let checked_out = git::git(wt, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
+        if checked_out.trim() != pull.branch {
+            return Err(format!("The worktree doesn't have {} checked out any more.", pull.branch));
+        }
+        git::push(wt)?;
+        // `--x=value`, so a title or description starting with `-` isn't read as an option.
+        let mut args = vec![format!("--head={}", pull.branch), format!("--title={}", pull.title), format!("--body={}", pull.body)];
+        args.extend(base.map(|b| format!("--base={b}")));
+        if draft {
+            args.push("--draft".into());
+        }
+        let args: Vec<&str> = ["pr", "create"].into_iter().chain(args.iter().map(String::as_str)).collect();
+        let out = crate::pulls::gh(wt, &args)?
+            .ok_or_else(|| "The GitHub CLI (gh) isn't installed. Install it with `brew install gh`, then run `gh auth login`.".to_string())?;
+        let url = pull_url(&out).ok_or_else(|| format!("gh didn't say where the pull request is: {}", out.trim()))?;
+        store.set_local_pull_closed(id, true)?;
+        Ok(url)
+    })
+    .await
+}
+
+/// The pull request's URL in `gh pr create`'s output: its last line.
+fn pull_url(out: &str) -> Option<String> {
+    out.lines().map(str::trim).rev().find(|l| l.starts_with("https://") && l.contains("/pull/")).map(str::to_string)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -163,6 +201,13 @@ mod tests {
 
     fn target(repo: &str, branch: Option<&str>) -> Target {
         Target { repo: repo.into(), branch: branch.map(str::to_string), worktree: format!("{repo}.wt") }
+    }
+
+    #[test]
+    fn finds_the_new_pull_requests_url() {
+        let out = "Warning: 1 uncommitted change\nhttps://github.com/o/r/pull/12\n";
+        assert_eq!(pull_url(out).as_deref(), Some("https://github.com/o/r/pull/12"));
+        assert_eq!(pull_url("nothing\n"), None);
     }
 
     #[test]

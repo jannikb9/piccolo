@@ -1,7 +1,8 @@
+import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Undo2, X } from "lucide-react";
+import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { queryClient, useChangedFiles, useCommits, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
+import { queryClient, useChangedFiles, useCommits, useCreateGithubPull, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
 import { agentLabel, ago, cn } from "../lib/utils";
 import { DiscussionIcon, GitHubMark, TabButton, type Tab } from "../pulls/components/PullView";
 import { CopyButton, IconButton, Skeleton, Tooltip } from "../pulls/components/ui";
@@ -11,6 +12,8 @@ import type { DiffOptions, LocalPull } from "../types";
 import { AgentIcon } from "./AgentIcon";
 import { Markdown } from "./Markdown";
 import { PullAgentActions, PullDiffControls, PullReview } from "./PullReview";
+import { menuItem, SplitButton } from "./SessionList";
+import { useStore as usePullsStore } from "../pulls/store";
 
 /**
  * A local pull request, laid out as a GitHub one: its title and actions, its branch with the
@@ -73,6 +76,7 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
           <BranchRef branch={pull.branch} base={entry?.base?.replace(/^origin\//, "") ?? null} />
           {entry && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
+              {!pull.closed && !entry.github && <CreateOnGitHub pull={pull} entry={entry} />}
               <PullAgentActions worktree={entry.worktree} />
             </span>
           )}
@@ -103,6 +107,51 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
         )}
       </div>
     </main>
+  );
+}
+
+/**
+ * Pushes the branch and opens the pull request on GitHub, with its title and description; the
+ * menu opens it as a draft. GitHub's is shown from then on, as it's listed with the GitHub ones.
+ */
+function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry }) {
+  const create = useCreateGithubPull();
+  const add = usePullsStore((s) => s.add);
+  const select = usePullsStore((s) => s.select);
+  const run = (draft: boolean) =>
+    create.mutate(
+      { id: pull.id, worktree: entry.worktree, base: entry.base?.replace(/^origin\//, "") ?? null, draft },
+      {
+        onSuccess: (url) => {
+          const [, slug, number] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url) ?? [];
+          if (!slug) return;
+          add(`${slug}#${number}`);
+          select(`${slug}#${number}`);
+        },
+      },
+    );
+  const tooltip = (
+    <>
+      Push {pull.branch} and open this pull request on GitHub
+      {entry.worktree.dirty && <span className="block text-fg-faint">Uncommitted changes aren't included</span>}
+    </>
+  );
+  return (
+    <SplitButton
+      tooltip={create.isPending ? "Pushing and creating the pull request…" : tooltip}
+      disabled={create.isPending}
+      onClick={() => run(false)}
+      menuLabel="More ways to create it"
+      menu={
+        <DropdownMenuPrimitive.Item onSelect={() => run(true)} className={menuItem}>
+          <GitPullRequestDraft className="size-3.5" />
+          <span className="text-fg">Create as draft</span>
+        </DropdownMenuPrimitive.Item>
+      }
+    >
+      {create.isPending ? <LoaderCircle className="size-3.5 animate-spin" /> : <GitHubMark size={13} />}
+      {create.isPending ? "Creating…" : "Create on GitHub"}
+    </SplitButton>
   );
 }
 
