@@ -42,8 +42,8 @@ import {
   mockLocalPulls,
   mockEditLocalPull,
   mockSetLocalPullClosed,
-} from "../mock";
   mockCreateGithubPull,
+} from "../mock";
 import type { ImageUpload } from "./images";
 import type {
   AgentSession,
@@ -94,7 +94,6 @@ export const api = {
   setLocalPullClosed: (id: number, closed: boolean): Promise<LocalPull> =>
     isTauri ? invoke("set_local_pull_closed", { id, closed }) : mockSetLocalPullClosed(id, closed),
 
-  pullRequests: (repo: string, branches: string[]): Promise<Record<string, PullRequest>> =>
   /**
    * Pushes the branch from the worktree at `path` and opens a GitHub pull request into `base` (the
    * default branch when `null`) with the local one's title and description, then closes the local
@@ -103,6 +102,7 @@ export const api = {
   createGithubPull: (id: number, path: string, base: string | null, draft: boolean): Promise<string> =>
     isTauri ? invoke("create_github_pull", { id, path, base, draft }) : mockCreateGithubPull(id, draft),
 
+  pullRequests: (repo: string, branches: string[]): Promise<Record<string, PullRequest>> =>
     isTauri ? invoke("pull_requests", { repo, branches }) : mockPullRequests(branches),
 
   changedFiles: (path: string, base: string | null, scope: DiffScope, options: DiffOptions): Promise<ChangedFile[]> =>
