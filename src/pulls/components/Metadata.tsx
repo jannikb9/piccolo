@@ -44,7 +44,7 @@ export function PeopleAndLabels({ pull }: { pull: PullDetail }) {
           </span>
         ))}
         <LabelPicker pull={pull} onToggle={(label, add) => toggle.mutate({ label, add })} />
-        {pull.canEdit && <QuickLabels pull={pull} onAdd={(label) => toggle.mutate({ label, add: true })} />}
+        {pull.canEdit && <QuickLabel pull={pull} onAdd={(label) => toggle.mutate({ label, add: true })} />}
         <span className="mx-1 h-4 w-px bg-border-subtle" />
         {pull.assignees.length > 0 && (
           <span
@@ -93,24 +93,19 @@ export function PeopleAndLabels({ pull }: { pull: PullDetail }) {
   );
 }
 
-/** How many of the repository's most used labels are offered to add in a click. */
-const QUICK_LABELS = 3;
-
 /**
- * The repository's most used labels (on its last 100 pull requests) that the pull request hasn't
- * got, to add in a click.
+ * The repository's most used label (on its last 100 pull requests), to add in a click while the
+ * pull request hasn't got it.
  */
-function QuickLabels({ pull, onAdd }: { pull: PullDetail; onAdd: (label: RepoLabel) => void }) {
+function QuickLabel({ pull, onAdd }: { pull: PullDetail; onAdd: (label: RepoLabel) => void }) {
   const labels = useRepoLabels(pull.repo, pull.labels, true).data;
-  const top = useMemo(() => {
-    const applied = new Set(pull.labels.map((l) => l.id));
-    return (labels ?? [])
-      .filter((l) => l.uses > 1 && !applied.has(l.id))
-      .sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name))
-      .slice(0, QUICK_LABELS);
-  }, [labels, pull.labels]);
-  return top.map((label) => (
-    <Tooltip key={label.id} label={`Add ${label.name} · on ${label.uses} of the last 100 pull requests`}>
+  const label = useMemo(
+    () => (labels ?? []).filter((l) => l.uses > 1).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name))[0],
+    [labels],
+  );
+  if (!label || pull.labels.some((l) => l.id === label.id)) return null;
+  return (
+    <Tooltip label={`Add ${label.name} · on ${label.uses} of the last 100 pull requests`}>
       <button
         type="button"
         onClick={() => onAdd(label)}
@@ -121,7 +116,7 @@ function QuickLabels({ pull, onAdd }: { pull: PullDetail; onAdd: (label: RepoLab
         {label.name}
       </button>
     </Tooltip>
-  ));
+  );
 }
 
 /**
