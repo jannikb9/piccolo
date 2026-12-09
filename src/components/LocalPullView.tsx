@@ -1,12 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Laptop, Pencil, Undo2, X } from "lucide-react";
+import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { queryClient, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
+import { queryClient, useChangedFiles, useCommits, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
 import { agentLabel, ago, cn } from "../lib/utils";
 import { DiscussionIcon, GitHubMark, TabButton, type Tab } from "../pulls/components/PullView";
 import { CopyButton, IconButton, Skeleton, Tooltip } from "../pulls/components/ui";
 import { useShortcut } from "../pulls/lib/shortcuts";
-import type { LocalPull } from "../types";
+import { plural } from "../pulls/lib/utils";
+import type { DiffOptions, LocalPull } from "../types";
 import { AgentIcon } from "./AgentIcon";
 import { Markdown } from "./Markdown";
 import { PullAgentActions, PullDiffControls, PullReview } from "./PullReview";
@@ -161,11 +162,8 @@ function Conversation({
           <span className="font-medium text-fg-muted">{pull.authorName ? agentLabel(pull.authorName) : "You"}</span>
           <span>opened {ago(pull.createdAt)}</span>
         </span>
+        {entry && <Size entry={entry} />}
         {pull.updatedAt > pull.createdAt + 60_000 && <span className="text-fg-faint">edited {ago(pull.updatedAt)}</span>}
-        <span className="flex items-center gap-1.5 text-fg-faint">
-          <Laptop size={13} />
-          Only on this computer
-        </span>
         {entry?.github && (
           <span className="flex items-center gap-1.5 text-fg-faint">
             <GitHubMark size={13} />#{entry.github.number} on GitHub
@@ -178,6 +176,29 @@ function Conversation({
         </div>
       </div>
     </div>
+  );
+}
+
+const ALL_CHANGES: DiffOptions = { ignoreWhitespace: false, hideImports: false };
+
+/**
+ * How big it is, as GitHub's line says: the branch's commits, and the files and lines its review
+ * shows (uncommitted changes included), then when it was last committed to.
+ */
+function Size({ entry }: { entry: WorktreeEntry }) {
+  const commits = useCommits(entry.worktree, entry.base).data;
+  const files = useChangedFiles(entry.worktree, entry.base, "all", ALL_CHANGES).data;
+  if (!commits || !files) return null;
+  const additions = files.reduce((n, f) => n + f.additions, 0);
+  const deletions = files.reduce((n, f) => n + f.deletions, 0);
+  return (
+    <>
+      <span className="tabular">
+        {plural(commits.length, "commit")} · {plural(files.length, "file")} · <span className="text-add">+{additions}</span>{" "}
+        <span className="text-del">−{deletions}</span>
+      </span>
+      {commits[0] && <span className="text-fg-faint">last commit {ago(commits[0].time)}</span>}
+    </>
   );
 }
 
