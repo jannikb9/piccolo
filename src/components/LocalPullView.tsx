@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, Laptop, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queryClient, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
-import { agentLabel, cn, timeAgo } from "../lib/utils";
+import { agentLabel, ago, cn } from "../lib/utils";
 import { DiscussionIcon, GitHubMark, TabButton, type Tab } from "../pulls/components/PullView";
 import { CopyButton, IconButton, Skeleton, Tooltip } from "../pulls/components/ui";
 import { useShortcut } from "../pulls/lib/shortcuts";
@@ -138,7 +138,10 @@ function BranchRef({ branch, base }: { branch: string; base: string | null }) {
   );
 }
 
-/** Who opened it and its description, which can be edited here as well as with `piccolo pr edit`. */
+/**
+ * Laid out as a GitHub pull request's Overview: who opened it on a line, then its description in
+ * the left column, which can be edited here as well as with `piccolo pr edit`.
+ */
 function Conversation({
   pull,
   entry,
@@ -150,52 +153,67 @@ function Conversation({
   editing: boolean;
   onEditing: (editing: boolean) => void;
 }) {
-  if (editing) {
-    return (
-      <div className="mx-auto max-w-[960px] px-6 pt-6 pb-16">
-        <EditForm pull={pull} onDone={() => onEditing(false)} />
-      </div>
-    );
-  }
   return (
-    <div className="mx-auto max-w-[960px] px-6 pt-6 pb-16">
-      <article className="overflow-hidden rounded-lg border border-border">
-        <header className="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border bg-bg-raised py-2 pr-2 pl-3.5 text-[12.5px] text-fg-subtle">
-          <span className="flex items-center gap-2">
-            {pull.authorName && <AgentIcon name={pull.authorName} className="size-5" />}
-            <span className="font-semibold text-fg">{pull.authorName ? agentLabel(pull.authorName) : "You"}</span>
-            <span>opened {timeAgo(pull.createdAt)} ago</span>
+    <div className="mx-auto max-w-[1280px] space-y-6 px-6 pt-5 pb-16">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-fg-subtle">
+        <span className="flex items-center gap-1.5">
+          {pull.authorName && <AgentIcon name={pull.authorName} className="size-[18px]" />}
+          <span className="font-medium text-fg-muted">{pull.authorName ? agentLabel(pull.authorName) : "You"}</span>
+          <span>opened {ago(pull.createdAt)}</span>
+        </span>
+        {pull.updatedAt > pull.createdAt + 60_000 && <span className="text-fg-faint">edited {ago(pull.updatedAt)}</span>}
+        <span className="flex items-center gap-1.5 text-fg-faint">
+          <Laptop size={13} />
+          Only on this computer
+        </span>
+        {entry?.github && (
+          <span className="flex items-center gap-1.5 text-fg-faint">
+            <GitHubMark size={13} />#{entry.github.number} on GitHub
           </span>
-          {pull.updatedAt > pull.createdAt + 60_000 && (
-            <>
-              <span className="text-fg-faint">·</span>
-              <span>edited {timeAgo(pull.updatedAt)} ago</span>
-            </>
-          )}
-          <span className="ml-auto flex items-center gap-2">
-            <span className="flex h-[22px] items-center gap-1.5 rounded-full border border-border px-2.5 text-[11.5px] text-fg-muted">
-              <Laptop size={13} className="text-fg-subtle" />
-              Only on this computer
-            </span>
-            {entry?.github && (
-              <span className="flex h-[22px] items-center gap-1.5 rounded-full border border-border px-2.5 text-[11.5px] text-fg-muted">
-                <GitHubMark size={13} />#{entry.github.number} on GitHub
-              </span>
-            )}
-            <IconButton label="Edit" onClick={() => onEditing(true)}>
-              <Pencil size={14} />
-            </IconButton>
-          </span>
-        </header>
-        <div className="px-5 pt-4 pb-5">
-          {pull.body ? (
-            <Markdown text={pull.body} className="selectable text-[14px] leading-relaxed text-fg-muted" />
-          ) : (
-            <p className="text-fg-faint italic">No description.</p>
-          )}
+        )}
+      </div>
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+        <div className="min-w-0">
+          {editing ? <EditForm pull={pull} onDone={() => onEditing(false)} /> : <Description pull={pull} onEdit={() => onEditing(true)} />}
         </div>
-      </article>
+      </div>
     </div>
+  );
+}
+
+/** As GitHub's: a long one is cut short until asked for. */
+function Description({ pull, onEdit }: { pull: LocalPull; onEdit: () => void }) {
+  const long = pull.body.length > 900 || pull.body.split("\n").length > 18;
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <section className="group relative rounded-lg border border-border-subtle bg-bg-raised p-4">
+      <span className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+        <IconButton label="Edit the description" onClick={onEdit}>
+          <Pencil size={14} />
+        </IconButton>
+      </span>
+      {pull.body ? (
+        <>
+          <div className={cn(long && !expanded && "max-h-72 overflow-hidden")}>
+            <Markdown text={pull.body} className="text-fg-muted" />
+          </div>
+          {long && (
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              className={cn(
+                "text-[12px] text-accent hover:underline",
+                !expanded && "absolute inset-x-4 bottom-3 bg-gradient-to-t from-bg-raised from-40% to-transparent pt-10 text-left",
+              )}
+            >
+              {expanded ? "Show less" : "Show the whole description"}
+            </button>
+          )}
+        </>
+      ) : (
+        <p className="text-[12.5px] text-fg-faint italic">No description.</p>
+      )}
+    </section>
   );
 }
 
