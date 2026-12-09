@@ -266,8 +266,7 @@ export function useCreateGithubPull() {
   return useMutation(
     {
       mutationKey: ["createGithubPull"],
-      mutationFn: ({ id, worktree, base, draft }: { id: number; worktree: Worktree; base: string | null; draft: boolean }) =>
-        api.createGithubPull(id, worktree.path, base, draft),
+      mutationFn: ({ id, worktree, base }: { id: number; worktree: Worktree; base: string | null }) => api.createGithubPull(id, worktree.path, base),
       onError: (error) => showError("Couldn't create the pull request on GitHub", String(error)),
       onSettled: () => Promise.all([keys.localPulls, keys.repos, ["pulls"]].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
     },

@@ -91,7 +91,7 @@ A pull request has two tabs:
 - **Overview** is a local pull request's description, which you can edit, or GitHub's: whether it can merge, CI and failed tests, previews, reviews and comments. What you do here (comment, reply, resolve, react, merge, update the branch, rerun jobs) happens on GitHub.
 - **Files changed** is Piccolo's review of the branch's worktree. Comments there stay on your computer, for you and your agents, and never go to GitHub. A pull request that isn't checked out shows its diff to read, with a button to check it out: Piccolo fetches the branch and creates its worktree.
 
-A local pull request opens on Overview, as a GitHub one does. **Create on GitHub** in its header pushes the branch and opens it there with the same title and description (its menu creates a draft). Once its branch has a pull request on GitHub, however it was made, the local one is closed and the GitHub one is listed with the others. An agent changes it with `piccolo pr edit`, and `piccolo pr close` closes it; you can do both from its header.
+A local pull request opens on Overview, as a GitHub one does. **Create on GitHub** in its header pushes the branch and opens it there as a draft, with the same title and description. Once its branch has a pull request on GitHub, however it was made, the local one is closed and the GitHub one is listed with the others. An agent changes it with `piccolo pr edit`, and `piccolo pr close` closes it; you can do both from its header.
 
 ### Repositories and worktrees
 

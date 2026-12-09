@@ -131,7 +131,7 @@ export const mockEditLocalPull = (id: number, title: string | null, body: string
 export const mockSetLocalPullClosed = (id: number, closed: boolean) => changeLocalPull(id, { closed });
 
 /** "Pushes" and "opens" it on GitHub; `localStorage["mock-create-pull"] = "fail"` fails as gh would. */
-export async function mockCreateGithubPull(id: number, _draft: boolean): Promise<string> {
+export async function mockCreateGithubPull(id: number): Promise<string> {
   await new Promise((resolve) => setTimeout(resolve, 1200));
   if (localStorage.getItem("mock-create-pull") === "fail") throw "To get started with GitHub CLI, please run:  gh auth login";
   await changeLocalPull(id, { closed: true });

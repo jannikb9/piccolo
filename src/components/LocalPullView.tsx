@@ -1,6 +1,5 @@
-import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
+import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queryClient, useChangedFiles, useCommits, useCreateGithubPull, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
 import { agentLabel, ago, cn } from "../lib/utils";
@@ -12,7 +11,7 @@ import type { DiffOptions, LocalPull } from "../types";
 import { AgentIcon } from "./AgentIcon";
 import { Markdown } from "./Markdown";
 import { PullAgentActions, PullDiffControls, PullReview } from "./PullReview";
-import { menuItem, SplitButton } from "./SessionList";
+import { SplitButton } from "./SessionList";
 import { useStore as usePullsStore } from "../pulls/store";
 
 /**
@@ -37,6 +36,8 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
   const [editing, setEditing] = useState(false);
   useShortcut("f", () => setTab((t) => (t === "files" ? "conversation" : "files")), !!pull);
   const setClosed = useSetLocalPullClosed();
+  // As many as the Overview's line counts: uncommitted changes included.
+  const files = useChangedFiles(entry?.worktree, entry?.base ?? null, "all", ALL_CHANGES).data;
 
   const edit = () => {
     setTab("conversation");
@@ -85,7 +86,7 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
       {pull && (
         <nav className="@container flex shrink-0 items-center gap-1 border-b border-border-subtle px-5">
           <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")} icon={<DiscussionIcon />} label="Overview" />
-          <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" />
+          <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={files?.length} />
           {tab === "files" && entry && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
               <PullDiffControls repo={entry.repo} worktree={entry.worktree} />
@@ -111,16 +112,16 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
 }
 
 /**
- * Pushes the branch and opens the pull request on GitHub, with its title and description; the
- * menu opens it as a draft. GitHub's is shown from then on, as it's listed with the GitHub ones.
+ * Pushes the branch and opens the pull request on GitHub as a draft, with its title and
+ * description. GitHub's is shown from then on, as it's listed with the GitHub ones.
  */
 function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry }) {
   const create = useCreateGithubPull();
   const add = usePullsStore((s) => s.add);
   const select = usePullsStore((s) => s.select);
-  const run = (draft: boolean) =>
+  const run = () =>
     create.mutate(
-      { id: pull.id, worktree: entry.worktree, base: entry.base?.replace(/^origin\//, "") ?? null, draft },
+      { id: pull.id, worktree: entry.worktree, base: entry.base?.replace(/^origin\//, "") ?? null },
       {
         onSuccess: (url) => {
           const [, slug, number] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url) ?? [];
@@ -132,7 +133,7 @@ function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry
     );
   const tooltip = (
     <>
-      Push {pull.branch} and open this pull request on GitHub
+      Push {pull.branch} and open this pull request on GitHub as a draft
       {entry.worktree.dirty && <span className="block text-fg-faint">Uncommitted changes aren't included</span>}
     </>
   );
@@ -140,14 +141,9 @@ function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry
     <SplitButton
       tooltip={create.isPending ? "Pushing and creating the pull request…" : tooltip}
       disabled={create.isPending}
-      onClick={() => run(false)}
-      menuLabel="More ways to create it"
-      menu={
-        <DropdownMenuPrimitive.Item onSelect={() => run(true)} className={menuItem}>
-          <GitPullRequestDraft className="size-3.5" />
-          <span className="text-fg">Create as draft</span>
-        </DropdownMenuPrimitive.Item>
-      }
+      onClick={run}
+      menuLabel="Create on GitHub"
+      menu={null}
     >
       {create.isPending ? <LoaderCircle className="size-3.5 animate-spin" /> : <GitHubMark size={13} />}
       {create.isPending ? "Creating…" : "Create on GitHub"}
@@ -189,8 +185,9 @@ function BranchRef({ branch, base }: { branch: string; base: string | null }) {
 }
 
 /**
- * Laid out as a GitHub pull request's Overview: who opened it on a line, then its description in
- * the left column, which can be edited here as well as with `piccolo pr edit`.
+ * Laid out as a GitHub pull request's Overview: who opened it on a line, then its description,
+ * which can be edited here as well as with `piccolo pr edit`. Without GitHub's checks and bots
+ * beside it, it's one centered column.
  */
 function Conversation({
   pull,
@@ -204,7 +201,7 @@ function Conversation({
   onEditing: (editing: boolean) => void;
 }) {
   return (
-    <div className="mx-auto max-w-[1280px] space-y-6 px-6 pt-5 pb-16">
+    <div className="mx-auto max-w-[860px] space-y-6 px-6 pt-5 pb-16">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-fg-subtle">
         <span className="flex items-center gap-1.5">
           {pull.authorName && <AgentIcon name={pull.authorName} className="size-[18px]" />}
@@ -219,11 +216,7 @@ function Conversation({
           </span>
         )}
       </div>
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-        <div className="min-w-0">
-          {editing ? <EditForm pull={pull} onDone={() => onEditing(false)} /> : <Description pull={pull} onEdit={() => onEditing(true)} />}
-        </div>
-      </div>
+      {editing ? <EditForm pull={pull} onDone={() => onEditing(false)} /> : <Description pull={pull} onEdit={() => onEditing(true)} />}
     </div>
   );
 }

@@ -159,11 +159,11 @@ pub async fn set_local_pull_closed(id: i64, closed: bool) -> Result<LocalPull> {
 
 /**
  * Moves a local pull request to GitHub: pushes the branch from the worktree at `path`, opens a
- * pull request into `base` (the repository's default branch when `None`) with the same title and
- * description, a draft if asked, and closes the local one. Resolves to the new pull request's URL.
+ * draft pull request into `base` (the repository's default branch when `None`) with the same title
+ * and description, and closes the local one. Resolves to the new pull request's URL.
  */
 #[tauri::command]
-pub async fn create_github_pull(id: i64, path: String, base: Option<String>, draft: bool) -> Result<String> {
+pub async fn create_github_pull(id: i64, path: String, base: Option<String>) -> Result<String> {
     blocking(move || {
         let store = Store::open()?;
         let pull = store.local_pull_by_id(id)?;
@@ -174,11 +174,8 @@ pub async fn create_github_pull(id: i64, path: String, base: Option<String>, dra
         }
         git::push(wt)?;
         // `--x=value`, so a title or description starting with `-` isn't read as an option.
-        let mut args = vec![format!("--head={}", pull.branch), format!("--title={}", pull.title), format!("--body={}", pull.body)];
+        let mut args = vec!["--draft".to_string(), format!("--head={}", pull.branch), format!("--title={}", pull.title), format!("--body={}", pull.body)];
         args.extend(base.map(|b| format!("--base={b}")));
-        if draft {
-            args.push("--draft".into());
-        }
         let args: Vec<&str> = ["pr", "create"].into_iter().chain(args.iter().map(String::as_str)).collect();
         let out = crate::pulls::gh(wt, &args)?
             .ok_or_else(|| "The GitHub CLI (gh) isn't installed. Install it with `brew install gh`, then run `gh auth login`.".to_string())?;

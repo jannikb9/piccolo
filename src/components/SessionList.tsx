@@ -320,7 +320,7 @@ function StatusIcon({ agent, state }: { agent: string; state: AgentState }) {
   );
 }
 
-export const menuItem =
+const menuItem =
   "flex h-8 cursor-default items-center gap-2 rounded px-2 outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-bg-hover data-[highlighted]:text-fg";
 const menuLabel = "px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-fg-faint";
 
