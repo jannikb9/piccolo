@@ -301,9 +301,12 @@ function Detail({
       {/* Keyed, so a comment being written doesn't carry over to another pull request. */}
       <ConversationProvider key={pull.id} pull={pull}>
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
+          {/* What people said comes first; until someone has, what bots said does. */}
           <div className="min-w-0 space-y-6">
             <Description pull={pull} />
-            <People items={people} since={since} viewer={viewer} />
+            {people.length > 0 && <People items={people} since={since} viewer={viewer} />}
+            <Bots bots={bots} since={since} viewer={viewer} previewComments={previewComments} />
+            {people.length === 0 && <People items={people} since={since} viewer={viewer} />}
           </div>
           <div className="min-w-0 space-y-6">
             <Checks
@@ -313,7 +316,6 @@ function Detail({
                 scrollToSection("failures");
               }}
             />
-            <Bots bots={bots} since={since} viewer={viewer} previewComments={previewComments} />
           </div>
         </div>
       </ConversationProvider>

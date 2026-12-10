@@ -351,7 +351,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       latestOpinionatedReviews(first: 20) { nodes { author { ${ACTOR} } state submittedAt } }
       comments(last: 100) { nodes { ${COMMENT} } }
       reviews(last: 100) { nodes { ${COMMENT} state submittedAt comments { totalCount } } }
-      reviewThreads(first: 100) { nodes { id isResolved isOutdated viewerCanResolve viewerCanUnresolve path line comments(first: 50) { nodes { ${COMMENT} } } } }
+      reviewThreads(first: 100) { nodes { id isResolved isOutdated viewerCanResolve viewerCanUnresolve path line originalStartLine diffSide hunk: comments(first: 1) { nodes { diffHunk } } comments(first: 50) { nodes { ${COMMENT} } } } }
       commits(last: 1) { nodes { commit {
         oid committedDate
         deployments(first: 50) { nodes { environment state createdAt latestStatus { environmentUrl logUrl state } } }
@@ -448,7 +448,7 @@ export type RawDetail = {
   comments: { nodes: RawComment[] };
   reviews: { nodes: (RawComment & { state: string; submittedAt: string | null; comments: { totalCount: number } })[] };
   reviewThreads: {
-    nodes: { id: string; isResolved: boolean; isOutdated: boolean; viewerCanResolve: boolean; viewerCanUnresolve: boolean; path: string; line: number | null; comments: { nodes: RawComment[] } }[];
+    nodes: { id: string; isResolved: boolean; isOutdated: boolean; viewerCanResolve: boolean; viewerCanUnresolve: boolean; path: string; line: number | null; originalStartLine: number | null; diffSide: "LEFT" | "RIGHT"; hunk: { nodes: { diffHunk: string }[] }; comments: { nodes: RawComment[] } }[];
   };
   commits: {
     nodes: {
@@ -612,6 +612,9 @@ export function toDetail(raw: RawDetail, viewer: PullDetail["viewer"]): PullDeta
       id: t.id,
       path: t.path,
       line: t.line,
+      startLine: t.originalStartLine,
+      side: t.diffSide,
+      diffHunk: t.hunk.nodes[0]?.diffHunk ?? null,
       resolved: t.isResolved,
       outdated: t.isOutdated,
       canResolve: t.viewerCanResolve,

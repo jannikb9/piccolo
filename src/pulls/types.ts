@@ -149,6 +149,12 @@ export type Thread = {
   id: string;
   path: string;
   line: number | null;
+  /** The first line of a comment on a range of lines. */
+  startLine: number | null;
+  /** Which side of the diff the lines are on: the old file's (LEFT) or the new one's. */
+  side: "LEFT" | "RIGHT";
+  /** The diff GitHub shows above the thread, ending at the commented line, as the comment was made. */
+  diffHunk: string | null;
   resolved: boolean;
   outdated: boolean;
   /** Whether the viewer may resolve it, or unresolve it: whoever can write to the repository, or started it. */

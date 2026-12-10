@@ -1,7 +1,11 @@
 import { Check, ChevronRight, CircleDot, ExternalLink, EyeOff, FileCode2, LoaderCircle, MessageSquare, Rocket, Undo2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { parsePatchFiles, type FileDiffOptions } from "@pierre/diffs";
+import { FileDiff as HighlightedDiff } from "@pierre/diffs/react";
+import { useMemo, useState, type ReactNode } from "react";
 import { openLink } from "../lib/api";
 import { botName, cleanBody, isQuietBot } from "../lib/bots";
+import { unsafeCSS, viewStyle } from "../lib/codeViewStyle";
+import { commentedLines, linesPatch } from "../lib/hunk";
 import { useResolveThread } from "../lib/queries";
 import { ago, cn, plural, timeAgo } from "../lib/utils";
 import type { Actor, Comment, PullDetail, Review, Thread } from "../types";
@@ -43,11 +47,17 @@ export function splitConversation(pull: PullDetail): { people: Item[]; bots: Map
 
 /** What people said, oldest first, with what's new since `since` marked. */
 export function People({ items, since, viewer }: { items: Item[]; since: string | null; viewer: string }) {
+  // Until somebody has commented, only the box to comment in.
+  if (items.length === 0)
+    return (
+      <section id="conversation">
+        <CommentBox />
+      </section>
+    );
   return (
     <section id="conversation">
       <SectionTitle count={items.length}>People</SectionTitle>
       <div className="space-y-2">
-        {items.length === 0 && <p className="text-[12.5px] text-fg-faint">Nobody has commented yet.</p>}
         {items.map((item) => (
           <ItemCard key={itemKey(item)} item={item} since={since} viewer={viewer} />
         ))}
@@ -174,6 +184,7 @@ function ThreadCard({ thread, since, viewer }: { thread: Thread; since: string |
           {thread.resolved ? <span className="text-add">Resolved</span> : <span className="text-warn">Open</span>}
         </span>
       </button>
+      {open && thread.diffHunk && <CommentedLines thread={thread} />}
       {open && (
         <div className="space-y-3 p-3">
           <CommentCard comment={first} since={since} viewer={viewer} compact />
@@ -193,6 +204,36 @@ function ThreadCard({ thread, since, viewer }: { thread: Thread; since: string |
     </article>
   );
 }
+
+/** The code a thread is about, as GitHub shows it above the thread: the lines as they were commented on, highlighted. */
+function CommentedLines({ thread }: { thread: Thread }) {
+  const diff = useMemo(() => {
+    const lines = commentedLines(thread.diffHunk!, thread.startLine, thread.side);
+    if (lines.length === 0) return null;
+    const patch = linesPatch(thread.path, lines);
+    return parsePatchFiles(patch, `thread-${thread.id}`)[0]?.files[0] ?? null;
+  }, [thread.diffHunk, thread.startLine, thread.side, thread.path, thread.id]);
+  if (!diff) return null;
+  return (
+    <div className="border-b border-border-subtle">
+      <HighlightedDiff fileDiff={diff} options={COMMENTED_LINES_OPTIONS} style={viewStyle} />
+    </div>
+  );
+}
+
+/** As Files changed draws diffs, without the separator above the lines or the card's rounded corners. */
+const COMMENTED_LINES_OPTIONS: FileDiffOptions<undefined, undefined> = {
+  themeType: "system",
+  diffStyle: "unified",
+  diffIndicators: "classic",
+  hunkSeparators: "simple",
+  lineDiffType: "word-alt",
+  overflow: "scroll",
+  disableFileHeader: true,
+  unsafeCSS: `${unsafeCSS}
+  [data-separator] { display: none; }
+  [data-diff] { border-radius: 0; }`,
+};
 
 /** Resolves the thread, which then folds, or unresolves it, when GitHub lets the viewer. */
 function ResolveButton({ thread, onResolved }: { thread: Thread; onResolved: () => void }) {
