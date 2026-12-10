@@ -138,6 +138,33 @@ fn remote_git(cwd: &Path, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
+/// Checks out the repository's default branch in `wt`, e.g. the main worktree once its branch is
+/// merged, and returns its name. The local branch is created from the remote one if needed, and
+/// brought up to date with it when that's a fast-forward (after fetching it; offline, from what
+/// was fetched before). Refuses while there are uncommitted changes, which would come along.
+pub fn switch_to_default(wt: &Path) -> Result<String> {
+    let base = default_branch(wt).ok_or("No main or master branch found")?;
+    if worktree_status(wt)?.dirty {
+        return Err("Commit or stash the uncommitted changes first.".into());
+    }
+    let remote = base.strip_prefix("origin/");
+    let name = remote.unwrap_or(&base).to_string();
+    if remote.is_some() {
+        let _ = remote_git(wt, &["fetch", "--quiet", "origin", "--end-of-options", &name]);
+    }
+    // Through `remote_git`: checking out runs the user's hooks, which need their PATH.
+    if git(wt, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{name}")]).is_ok() {
+        remote_git(wt, &["switch", "--quiet", "--end-of-options", &name])?;
+        if remote.is_some() {
+            // A local branch that went its own way stays as it is.
+            let _ = remote_git(wt, &["merge", "--ff-only", "--quiet", "--end-of-options", &base]);
+        }
+    } else {
+        remote_git(wt, &["switch", "--quiet", "--create", &name, "--track", "--end-of-options", &base])?;
+    }
+    Ok(name)
+}
+
 /// Checks out `branch` in a new worktree (or finds the one it's already checked out in) and
 /// returns the worktree's path. A branch that only exists on a remote gets a local branch
 /// tracking `remote_ref`.
@@ -1280,6 +1307,51 @@ mod tests {
         git_remove_worktree(&repo, wt.to_str().unwrap(), true).unwrap();
         assert!(!wt.exists());
         assert_eq!(list_worktrees(&repo).unwrap().len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn switches_back_to_the_default_branch() {
+        let root = std::env::temp_dir().join(format!("review-git-switch-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let origin = root.join("origin");
+        let repo = root.join("repo");
+        fs::create_dir_all(&origin).unwrap();
+        let run = |cwd: &Path, args: &[&str]| git(cwd, args).unwrap();
+        run(&origin, &["init", "-q", "-b", "main"]);
+        run(&origin, &["config", "user.email", "t@example.com"]);
+        run(&origin, &["config", "user.name", "Test"]);
+        fs::write(origin.join("a.txt"), "one\n").unwrap();
+        run(&origin, &["add", "."]);
+        run(&origin, &["commit", "-q", "-m", "init"]);
+        run(&root, &["clone", "-q", origin.to_str().unwrap(), repo.to_str().unwrap()]);
+        run(&repo, &["config", "user.email", "t@example.com"]);
+        run(&repo, &["config", "user.name", "Test"]);
+        run(&repo, &["switch", "-q", "-c", "feat"]);
+        fs::write(repo.join("a.txt"), "two\n").unwrap();
+        run(&repo, &["commit", "-qam", "two"]);
+        // Meanwhile, main moves on.
+        fs::write(origin.join("b.txt"), "b\n").unwrap();
+        run(&origin, &["add", "."]);
+        run(&origin, &["commit", "-qm", "other"]);
+        let origin_main = run(&origin, &["rev-parse", "main"]);
+
+        // Not with uncommitted changes.
+        fs::write(repo.join("a.txt"), "dirty\n").unwrap();
+        assert!(switch_to_default(&repo).is_err());
+        run(&repo, &["checkout", "--", "a.txt"]);
+
+        assert_eq!(switch_to_default(&repo).unwrap(), "main");
+        assert_eq!(run(&repo, &["symbolic-ref", "--short", "HEAD"]).trim(), "main");
+        assert_eq!(run(&repo, &["rev-parse", "HEAD"]), origin_main);
+        assert!(git(&repo, &["rev-parse", "--verify", "--quiet", "refs/heads/feat"]).is_ok());
+
+        // Without a local main, it's created from the remote one.
+        run(&repo, &["switch", "-q", "feat"]);
+        run(&repo, &["branch", "-q", "-D", "main"]);
+        assert_eq!(switch_to_default(&repo).unwrap(), "main");
+        assert_eq!(run(&repo, &["rev-parse", "HEAD"]), origin_main);
+        assert_eq!(run(&repo, &["rev-parse", "--abbrev-ref", "main@{upstream}"]).trim(), "origin/main");
         let _ = fs::remove_dir_all(&root);
     }
 

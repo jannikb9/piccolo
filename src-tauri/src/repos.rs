@@ -248,6 +248,12 @@ pub async fn push_worktree(path: String) -> Result<()> {
     blocking(move || git::push(Path::new(&path))).await
 }
 
+/// Checks out the default branch in the worktree, see [`git::switch_to_default`]; resolves to its name.
+#[tauri::command]
+pub async fn switch_to_default(path: String) -> Result<String> {
+    blocking(move || git::switch_to_default(Path::new(&path))).await
+}
+
 #[tauri::command]
 pub async fn remove_worktree(repo: String, path: String, force: bool) -> Result<()> {
     blocking(move || git::remove_worktree(Path::new(&repo), &path, force)).await

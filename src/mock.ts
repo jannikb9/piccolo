@@ -1017,6 +1017,18 @@ export function mockPushWorktree(path: string): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 1500));
 }
 
+export function mockSwitchToDefault(path: string): Promise<string> {
+  for (const repo of mockRepos) {
+    const wt = repo.worktrees.find((w) => w.path === path);
+    if (!wt) continue;
+    if (wt.dirty) return Promise.reject("Commit or stash the uncommitted changes first.");
+    wt.branch = repo.defaultBranch!.replace(/^origin\//, "");
+    wt.autoTitle = autoTitle(wt.branch);
+    wt.unpushed = 0;
+  }
+  return new Promise((resolve) => setTimeout(() => resolve("main"), 1000));
+}
+
 export function mockRemoveWorktree(path: string): Promise<void> {
   return new Promise((resolve) =>
     setTimeout(() => {

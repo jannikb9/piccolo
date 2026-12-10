@@ -70,6 +70,7 @@ pub fn run() {
             repos::commits,
             repos::remove_worktree,
             repos::push_worktree,
+            repos::switch_to_default,
             repos::file_versions,
             comments::list_threads,
             comments::add_thread,

@@ -544,12 +544,12 @@ export function usePushWorktree() {
  * What's being done to the worktree: being deleted (including the checks before asking); `null`
  * when nothing is.
  */
-export function useWorktreeBusy(worktree: Worktree): "delete" | null {
+export function useWorktreeBusy(worktree: Worktree): "delete" | "switch" | null {
   const busy = useMutationState({
     filters: { mutationKey: ["worktree"], status: "pending" },
     select: (mutation) => ({
       path: (mutation.state.variables as { worktree: Worktree }).worktree.path,
-      doing: mutation.options.mutationKey![1] as "delete",
+      doing: mutation.options.mutationKey![1] as "delete" | "switch",
     }),
   });
   return busy.find((b) => b.path === worktree.path)?.doing ?? null;
@@ -583,13 +583,28 @@ export function useDeleteWorktree() {
     onError: (error) => showError("Couldn't delete the worktree", String(error)),
   });
   return {
+    /** Resolves to whether the worktree was deleted. */
     mutate: async (variables: { worktree: Worktree; base: string | null; merged: boolean }) => {
       const { worktree } = variables;
       const merged = await check.mutateAsync(variables).catch(() => false);
-      if (!merged && !(await confirmAction(`Are you sure you want to delete ${worktree.name}?`, "", "Delete"))) return;
-      remove.mutate({ worktree });
+      if (!merged && !(await confirmAction(`Are you sure you want to delete ${worktree.name}?`, "", "Delete"))) return false;
+      return remove.mutateAsync({ worktree }).then(
+        () => true,
+        () => false,
+      );
     },
   };
+}
+
+/** Checks out the repository's default branch in a worktree, e.g. the main one once its branch is merged. */
+export function useSwitchToDefault() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationKey: ["worktree", "switch"],
+    mutationFn: ({ worktree }: { worktree: Worktree }) => api.switchToDefault(worktree.path),
+    onError: (error) => showError("Couldn't switch branches", String(error)),
+    onSettled: () => client.invalidateQueries({ queryKey: keys.repos }),
+  });
 }
 
 /**

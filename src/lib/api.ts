@@ -26,6 +26,7 @@ import {
   mockFindSymbol,
   mockPushWorktree,
   mockRemoveWorktree,
+  mockSwitchToDefault,
   mockReply,
   mockCopyPrompt,
   mockRequestReview,
@@ -142,6 +143,10 @@ export const api = {
   /** Deletes a linked worktree's folder; its branch stays. `force` discards uncommitted changes. */
   removeWorktree: (repo: string, path: string, force: boolean): Promise<void> =>
     isTauri ? invoke("remove_worktree", { repo, path, force }) : mockRemoveWorktree(path),
+
+  /** Checks out the default branch in the worktree, up to date with the remote's; resolves to its name. */
+  switchToDefault: (path: string): Promise<string> =>
+    isTauri ? invoke("switch_to_default", { path }) : mockSwitchToDefault(path),
 
   /** Pushes the worktree's branch; one not on the remote yet gets a same-named branch there. */
   pushWorktree: (path: string): Promise<void> => (isTauri ? invoke("push_worktree", { path }) : mockPushWorktree(path)),
