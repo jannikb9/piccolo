@@ -72,4 +72,13 @@ const QUIET = /^(vercel|changeset-bot|linear|linear-code|linear-app)(\[bot\])?$/
 
 export const isQuietBot = (login: string) => QUIET.test(login);
 
+/**
+ * Bots known to review code with AI, by name: they count as reviewers even before they leave a
+ * review or a thread (a summary comment, a "reviewing…" note). Any account named a review bot does too.
+ */
+const AI_REVIEWER =
+  /^(copilot(-pull-request-reviewer|-swe-agent)?|coderabbitai|claude|cursor|greptile(-apps|ai)?|sourcery-ai|ellipsis-dev|qodo-merge(-pro)?|gemini-code-assist|graphite-app|codex|chatgpt-codex-connector|devin-ai-integration|atlas)(\[bot\])?$|review-?bot/i;
+
+export const isKnownReviewer = (login: string) => AI_REVIEWER.test(login);
+
 export const isLinearBot = (login: string) => /^linear(-code|-app)?(\[bot\])?$/i.test(login);

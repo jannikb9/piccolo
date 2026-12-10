@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Check, Comment } from "../types";
-import { botName, cleanBody, toActor } from "./bots";
+import { botName, cleanBody, isKnownReviewer, toActor } from "./bots";
 import { deploymentPreviews, findPreviews, tablePreviews, vercelProjects } from "./previews";
 
 const bot = (login: string, body: string, id = login): Comment => ({
@@ -109,6 +109,12 @@ describe("bots", () => {
     expect(botName("github-actions")).toBe("GitHub Actions");
     expect(botName("changeset-bot")).toBe("Changesets");
     expect(botName("my-deploy-bot[bot]")).toBe("My Deploy");
+  });
+
+  it("knows the bots that review code", () => {
+    for (const login of ["coderabbitai[bot]", "copilot-pull-request-reviewer", "claude[bot]", "cursor[bot]", "klippy-aka-spoke-review-bot", "atlas"])
+      expect(isKnownReviewer(login), login).toBe(true);
+    for (const login of ["github-actions[bot]", "vercel[bot]", "codecov[bot]", "dependabot[bot]", "sonarcloud[bot]"]) expect(isKnownReviewer(login), login).toBe(false);
   });
 
   it("drops the markers bots keep state in", () => {

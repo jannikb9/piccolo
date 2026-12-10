@@ -279,7 +279,7 @@ function Detail({
   /** Otherwise, what offers to check the branch out, above the read-only diff. */
   checkOut: ReactNode;
 }) {
-  const { people, bots } = useMemo(() => splitConversation(pull), [pull]);
+  const { people, reviewers, apps } = useMemo(() => splitConversation(pull), [pull]);
   /** The failure Failures shows, as `job:index`. */
   const [failure, setFailure] = useState<string | null>(null);
   const previewComments = useMemo(() => new Set(pull.previews.map((p) => p.commentId).filter((id): id is string => !!id)), [pull.previews]);
@@ -301,11 +301,11 @@ function Detail({
       {/* Keyed, so a comment being written doesn't carry over to another pull request. */}
       <ConversationProvider key={pull.id} pull={pull}>
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
-          {/* What people said comes first; until someone has, what bots said does. */}
+          {/* What people said comes first; until someone has, what review bots said does. */}
           <div className="min-w-0 space-y-6">
             <Description pull={pull} />
             {people.length > 0 && <People items={people} since={since} viewer={viewer} />}
-            <Bots bots={bots} since={since} viewer={viewer} previewComments={previewComments} />
+            <Bots id="bots" title="Review bots" bots={reviewers} since={since} viewer={viewer} previewComments={previewComments} />
             {people.length === 0 && <People items={people} since={since} viewer={viewer} />}
           </div>
           <div className="min-w-0 space-y-6">
@@ -316,6 +316,8 @@ function Detail({
                 scrollToSection("failures");
               }}
             />
+            {/* Other apps report on the pull request, like the checks. */}
+            <Bots id="apps" title="Apps" bots={apps} since={since} viewer={viewer} previewComments={previewComments} />
           </div>
         </div>
       </ConversationProvider>

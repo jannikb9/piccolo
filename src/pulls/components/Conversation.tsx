@@ -3,7 +3,7 @@ import { parsePatchFiles, type FileDiffOptions } from "@pierre/diffs";
 import { FileDiff as HighlightedDiff } from "@pierre/diffs/react";
 import { useMemo, useState, type ReactNode } from "react";
 import { openLink } from "../lib/api";
-import { botName, cleanBody, isQuietBot } from "../lib/bots";
+import { botName, cleanBody, isKnownReviewer, isQuietBot } from "../lib/bots";
 import { unsafeCSS, viewStyle } from "../lib/codeViewStyle";
 import { commentedLines, linesPatch } from "../lib/hunk";
 import { useResolveThread } from "../lib/queries";
@@ -24,8 +24,14 @@ const isBot = (a: Actor | null) => !!a?.isBot;
 /** A review that says something: a verdict, or a summary. A bare "commented" only holds threads. */
 const speaks = (r: Review) => r.state === "approved" || r.state === "changes_requested" || cleanBody(r.body) !== "";
 
-/** Everything said on the pull request, split by whether a person or a bot said it. Threads go by who started them. */
-export function splitConversation(pull: PullDetail): { people: Item[]; bots: Map<string, { actor: Actor; items: Item[] }> } {
+type BotItems = Map<string, { actor: Actor; items: Item[] }>;
+
+/**
+ * Everything said on the pull request, split by who said it: people, bots that review the code, and
+ * other apps (CI, deployments, coverage). GitHub doesn't say which bots are AI, so a bot reviews when
+ * it left a review or a code thread, or is a reviewer known by name. Threads go by who started them.
+ */
+export function splitConversation(pull: PullDetail): { people: Item[]; reviewers: BotItems; apps: BotItems } {
   const items: Item[] = [
     ...pull.comments.map((comment) => ({ kind: "comment" as const, at: comment.createdAt, comment })),
     ...pull.reviews.filter(speaks).map((review) => ({ kind: "review" as const, at: review.createdAt, review })),
@@ -42,7 +48,13 @@ export function splitConversation(pull: PullDetail): { people: Item[]; bots: Map
       bots.set(a.login, entry);
     } else people.push(item);
   }
-  return { people, bots };
+  const reviewers: BotItems = new Map();
+  const apps: BotItems = new Map();
+  for (const [login, entry] of bots) {
+    const reviews = isKnownReviewer(login) || entry.items.some((i) => i.kind !== "comment");
+    (reviews ? reviewers : apps).set(login, entry);
+  }
+  return { people, reviewers, apps };
 }
 
 /** What people said, oldest first, with what's new since `since` marked. */
@@ -258,16 +270,20 @@ function ResolveButton({ thread, onResolved }: { thread: Thread; onResolved: () 
 }
 
 /**
- * What bots said, one card each. Bots mostly keep one comment up to date, so a bot's newest item
+ * What bots said, one card each, under `title`; nothing when none did. Bots mostly keep one comment up to date, so a bot's newest item
  * shows and the rest fold away. Threads a bot started stay open while unresolved.
  */
 export function Bots({
+  id,
+  title,
   bots,
   since,
   viewer,
   previewComments,
 }: {
-  bots: Map<string, { actor: Actor; items: Item[] }>;
+  id: string;
+  title: string;
+  bots: BotItems;
   since: string | null;
   viewer: string;
   /** Comments the previews were read from: they only repeat what Previews shows. */
@@ -277,18 +293,15 @@ export function Bots({
     (b) => !isQuietBot(b.actor.login) && !b.items.every((i) => i.kind === "comment" && previewComments.has(i.comment.id)),
   );
   const list = shown.sort((a, b) => (b.items.at(-1)?.at ?? "").localeCompare(a.items.at(-1)?.at ?? ""));
+  if (list.length === 0) return null;
   return (
-    <section id="bots">
-      <SectionTitle count={list.length}>Bots</SectionTitle>
-      {list.length === 0 ? (
-        <p className="text-[12.5px] text-fg-faint">No bots have commented.</p>
-      ) : (
-        <div className="space-y-2">
-          {list.map((b) => (
-            <BotCard key={b.actor.login} actor={b.actor} items={b.items} since={since} viewer={viewer} previewComments={previewComments} />
-          ))}
-        </div>
-      )}
+    <section id={id}>
+      <SectionTitle count={list.length}>{title}</SectionTitle>
+      <div className="space-y-2">
+        {list.map((b) => (
+          <BotCard key={b.actor.login} actor={b.actor} items={b.items} since={since} viewer={viewer} previewComments={previewComments} />
+        ))}
+      </div>
     </section>
   );
 }
