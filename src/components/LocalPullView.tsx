@@ -12,7 +12,9 @@ import { AgentIcon } from "./AgentIcon";
 import { Markdown } from "./Markdown";
 import { PullAgentActions, PullDiffControls, PullReview } from "./PullReview";
 import { SplitButton } from "./SessionList";
+import { addPullByKey } from "../pulls/lib/queries";
 import { useStore as usePullsStore } from "../pulls/store";
+import { startMove } from "./LocalPulls";
 
 /**
  * A local pull request, laid out as a GitHub one: its title and actions, its branch with the
@@ -117,7 +119,6 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
  */
 function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry }) {
   const create = useCreateGithubPull();
-  const add = usePullsStore((s) => s.add);
   const select = usePullsStore((s) => s.select);
   const run = () =>
     create.mutate(
@@ -126,7 +127,9 @@ function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry
         onSuccess: (url) => {
           const [, slug, number] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url) ?? [];
           if (!slug) return;
-          add(`${slug}#${number}`);
+          // Listed here until the lists have it, then it flies over to Your pull requests.
+          startMove(pull.id, `${slug}#${number}`);
+          addPullByKey(`${slug}#${number}`);
           select(`${slug}#${number}`);
         },
       },

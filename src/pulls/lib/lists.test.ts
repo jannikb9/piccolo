@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PullLists, PullSummary } from "../types";
-import { arrangePulls, groupStacks } from "./lists";
+import { addedElsewhere, arrangePulls, groupStacks } from "./lists";
 
 const pull = (id: string, title = id, labels: string[] = [], updatedAt = "2026-01-01"): PullSummary =>
   ({ id, repo: "o/r", number: 1, title, author: null, labels: labels.map((name) => ({ name, color: "fff" })), reasons: ["author"], updatedAt }) as unknown as PullSummary;
@@ -48,6 +48,28 @@ describe("arrangePulls", () => {
     expect(added("", { x: true })).toEqual(["x", "y"]);
     expect(added("fix")).toEqual(["x"]);
     expect(arrangePulls(lists, "", {}).sections.find((s) => s.key === "prototypes")!.pulls).toEqual([]);
+  });
+
+  it("lists the viewer's own open pull requests added by hand with theirs, newest first", () => {
+    const own = (id: string, updatedAt: string, state = "open") => ({ ...pull(id, id, [], updatedAt), state }) as PullSummary;
+    const lists: PullLists = {
+      viewer: "me",
+      mine: [own("a", "2026-01-02")],
+      reviewRequested: [],
+      involved: [],
+      added: [own("new", "2026-01-03"), own("merged", "2026-01-04", "merged"), { ...own("theirs", "2026-01-05"), reasons: [] }],
+    };
+    const ids = (key: string) => arrangePulls(lists, "", {}).sections.find((s) => s.key === key)!.pulls.map((p) => p.id);
+    expect(ids("mine")).toEqual(["new", "a"]);
+    expect(ids("added")).toEqual(["merged", "theirs"]);
+  });
+});
+
+describe("addedElsewhere", () => {
+  it("finds the added pull requests another list has now", () => {
+    const at = (id: string, number: number) => ({ ...pull(id), number });
+    const lists: PullLists = { viewer: "me", mine: [at("a", 1)], reviewRequested: [], involved: [at("b", 2)], added: [at("a", 1), at("b", 2), at("c", 3)] };
+    expect(addedElsewhere(lists)).toEqual(["o/r#1", "o/r#2"]);
   });
 });
 

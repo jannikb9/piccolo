@@ -60,7 +60,7 @@ mod tests {
         let (root, _, store) = fixture("titles");
         let feat = target(Some("feat/x"), "/src/a");
         assert_eq!(store.title(&feat).unwrap(), "X");
-        store.create_local_pull(&feat, "Command menu search", "", None).unwrap();
+        store.create_local_pull(&feat, "Command menu search", "", None, None).unwrap();
         // It follows the branch to any worktree.
         assert_eq!(store.title(&target(Some("feat/x"), "/src/b")).unwrap(), "Command menu search");
         std::fs::remove_dir_all(&root).unwrap();

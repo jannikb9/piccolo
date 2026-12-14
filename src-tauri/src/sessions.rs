@@ -386,6 +386,27 @@ pub(crate) fn shell_quote(value: &str) -> String {
     }
 }
 
+impl Session {
+    /// A session for tests elsewhere, with no inbox.
+    #[cfg(test)]
+    pub(crate) fn for_test(id: &str, reachable: bool, running: Option<bool>, in_worktree: bool) -> Self {
+        Self {
+            id: id.into(),
+            agent: "claude".into(),
+            title: None,
+            status: None,
+            running,
+            cwd: None,
+            in_worktree,
+            started_at: None,
+            last_seen: None,
+            reachable,
+            model: None,
+            inbox: None,
+        }
+    }
+}
+
 /// Hands `text` to `session`: as one stream-json `user` frame to a Claude Code session's inbox, or
 /// queued for a Codex thread.
 pub(crate) fn deliver(session: &Session, text: &str) -> Result<()> {

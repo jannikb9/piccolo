@@ -1,10 +1,14 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, useQueries } from "@tanstack/react-query";
 import { GitMerge, GitPullRequest, GitPullRequestClosed } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { create } from "zustand";
+import { api } from "../lib/api";
+import { flyRow } from "../lib/flight";
 import { queryClient, useSessions, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry, type WorktreeState } from "../lib/queries";
+import { addPullByKey, usePullLists } from "../pulls/lib/queries";
 import { cn, timeAgo } from "../lib/utils";
 import { Section } from "../pulls/components/Sidebar";
-import { useStore as usePullsStore } from "../pulls/store";
+import { pullKey, useStore as usePullsStore } from "../pulls/store";
 import { AgentIcon } from "./AgentIcon";
 import { Tooltip } from "./ui";
 
@@ -17,47 +21,124 @@ export const localIdOf = (key: string | null) => (key?.startsWith("local:") ? Nu
 /** A local pull request listed in the sidebar: one open for a branch that a worktree has checked out. */
 export type LocalItem = WorktreeEntry & { local: NonNullable<WorktreeEntry["local"]> };
 
+/** How long a local pull request moving to GitHub stays listed while the GitHub one is read. */
+const MOVE_MS = 20_000;
+
+/**
+ * Local pull requests moving to GitHub, by id: "owner/repo#number" of the GitHub one. They stay
+ * listed, closed or not, until the GitHub one is (or for `MOVE_MS`), so one row takes over from the
+ * other, flying there (`LocalRow`).
+ */
+const useMoves = create<{ moves: Record<number, string>; start: (id: number, to: string) => void }>((set) => ({
+  moves: {},
+  start: (id, to) => {
+    set((s) => ({ moves: { ...s.moves, [id]: to } }));
+    setTimeout(() => set((s) => (s.moves[id] === to ? { moves: Object.fromEntries(Object.entries(s.moves).filter(([k]) => Number(k) !== id)) } : s)), MOVE_MS);
+  },
+}));
+
+/** Marks the local pull request `id` as moving to the GitHub one `to` ("owner/repo#number"). */
+export const startMove = (id: number, to: string) => useMoves.getState().start(id, to);
+
+/** "owner/repo#number" of a GitHub pull request's URL. */
+const keyOfUrl = (url: string) => {
+  const [, slug, number] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url) ?? [];
+  return slug ? `${slug}#${number}` : undefined;
+};
+
+/**
+ * The GitHub pull request each local one became, by local id ("owner/repo#number"), and the ones
+ * the sidebar lists. Found by its branch and repository among the listed ones, which an agent's
+ * `gh pr create` lands in as soon as the lists are read; by the branch's own pull request, which
+ * is asked every minute while a local one is open; or as Create on GitHub said (`startMove`).
+ */
+function useGithubTargets(entries: WorktreeEntry[]) {
+  const lists = usePullLists().data;
+  const moves = useMoves((s) => s.moves);
+  const listedPulls = useMemo(() => (lists ? [...lists.mine, ...lists.reviewRequested, ...lists.involved, ...lists.added] : []), [lists]);
+  const branches = new Set(entries.flatMap((e) => (e.local ? [e.local.branch] : [])));
+  const candidates = listedPulls.filter((p) => p.state === "open" && branches.has(p.headRef));
+  const slugs = [...new Set(candidates.map((p) => p.repo))].sort();
+  // Asked again once another repository is known.
+  const ids = [...new Set(entries.map((e) => e.repo.id))].sort();
+  const paths = useQueries(
+    { queries: slugs.map((slug) => ({ queryKey: ["githubRepoPath", slug, ids], queryFn: () => api.githubRepoPath(slug), staleTime: Infinity })) },
+    queryClient,
+  );
+  const pathOf = new Map(slugs.map((slug, i) => [slug, paths[i]?.data]));
+  const targets = new Map<number, string>();
+  for (const e of entries) {
+    if (!e.local) continue;
+    const listed = candidates.find((p) => p.headRef === e.local!.branch && [e.repo.id, e.repo.path].includes(pathOf.get(p.repo) ?? ""));
+    const own = e.github?.state === "open" ? keyOfUrl(e.github.url) : undefined;
+    const target = (listed && pullKey(listed)) ?? own ?? moves[e.local.id];
+    if (target) targets.set(e.local.id, target);
+  }
+  return { targets, listed: new Set(listedPulls.map(pullKey)), moves };
+}
+
 /**
  * The local pull requests the sidebar lists, newest first, matching `filter`: open ones whose
- * branch is checked out in a worktree. Once the branch has a pull request on GitHub, that one is
- * listed instead, among the GitHub ones, and the local one is closed (`useAdoptGithubPulls`).
+ * branch is checked out in a worktree. Once the branch's pull request on GitHub is listed among
+ * the GitHub ones, the local one isn't (and is closed, `useAdoptGithubPulls`); one moving there
+ * stays until then.
  */
 export function useLocalItems(filter = "") {
   const { loading, entries } = useWorktreeOverview();
+  const { targets, listed, moves } = useGithubTargets(entries);
   const items = useMemo(() => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
     return entries
-      .filter((e): e is LocalItem => !!e.local && !e.local.closed && !e.github)
+      .filter((e): e is LocalItem => !!e.local)
+      .filter((e) => {
+        const target = targets.get(e.local.id);
+        return !(target && listed.has(target)) && (!e.local.closed || e.local.id in moves);
+      })
       .filter((e) => {
         const text = `${e.local.title} ${e.local.branch} ${e.repo.name}`.toLowerCase();
         return words.every((w) => text.includes(w));
       })
+      // One moving to GitHub is closed already, but not as far as anyone can tell.
+      .map((e) => (e.local.closed && e.state === "closed" ? { ...e, state: "open" as const } : e))
       .sort((a, b) => b.local.createdAt - a.local.createdAt);
-  }, [entries, filter]);
-  return { loading, items, entries };
+  }, [entries, filter, targets, listed, moves]);
+  return { loading, items, entries, targets, listed };
 }
+
+/**
+ * Where each local row that leaves goes: the GitHub pull request it became, when that's listed.
+ * Written as the section renders, read as a row leaves (`LocalRow`).
+ */
+const departures = new Map<number, string>();
 
 /**
  * A local pull request's branch got a pull request on GitHub: it's listed with the GitHub ones from
  * then on, and the local one is closed, so it stays out of the local ones whatever becomes of the
- * GitHub one.
+ * GitHub one. One the lists don't have yet is added to them, and stays listed here until they do.
+ * If the local one was open, the GitHub one opens in its place.
  */
-function useAdoptGithubPulls(entries: WorktreeEntry[]) {
-  const add = usePullsStore((s) => s.add);
+function useAdoptGithubPulls(entries: WorktreeEntry[], targets: Map<number, string>, listed: Set<string>) {
   const { mutate: close } = useSetLocalPullClosed();
   const adopted = entries.flatMap((e) => {
-    const slug = e.local && !e.local.closed && e.github?.state === "open" ? /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\//.exec(e.github.url)?.[1] : undefined;
-    return slug ? [`${e.local!.id}:${slug}#${e.github!.number}`] : [];
+    const target = e.local && !e.local.closed ? targets.get(e.local.id) : undefined;
+    return target ? [`${e.local!.id}:${target}:${listed.has(target) ? 1 : 0}`] : [];
   });
   const key = adopted.join(" ");
+  const handled = useRef(new Set<string>());
   useEffect(() => {
-    const added = usePullsStore.getState().added;
     for (const item of key.split(" ").filter(Boolean)) {
-      const [id, pull] = [Number(item.slice(0, item.indexOf(":"))), item.slice(item.indexOf(":") + 1)];
-      if (!added.includes(pull)) add(pull);
+      if (handled.current.has(item)) continue;
+      handled.current.add(item);
+      const [id, to, isListed] = [Number(item.slice(0, item.indexOf(":"))), item.slice(item.indexOf(":") + 1, -2), item.endsWith(":1")];
+      if (!isListed) {
+        startMove(id, to);
+        addPullByKey(to);
+      }
       close({ id, closed: true });
+      const pulls = usePullsStore.getState();
+      if (pulls.selected === localKey(id)) pulls.select(to);
     }
-  }, [key, add, close]);
+  }, [key, close]);
 }
 
 /** The sidebar's first section: pull requests agents opened on this computer. */
@@ -74,8 +155,10 @@ function Local() {
   const filter = usePullsStore((s) => s.filter);
   const selected = usePullsStore((s) => s.selected);
   const select = usePullsStore((s) => s.select);
-  const { loading, items, entries } = useLocalItems(filter);
-  useAdoptGithubPulls(entries);
+  const { loading, items, entries, targets, listed } = useLocalItems(filter);
+  useAdoptGithubPulls(entries, targets, listed);
+  departures.clear();
+  for (const [id, to] of targets) if (listed.has(to)) departures.set(id, to);
   if (loading) return null;
   return (
     <Section title="Local" count={items.length} unread={false} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)}>
@@ -102,8 +185,18 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
   const { local, repo, worktree, state } = item;
   // Only running sessions, as on a worktree's row; the branch row lists the rest.
   const agents = [...new Set(useSessions(worktree).filter((s) => s.running).map((s) => s.agent))];
+  const row = useRef<HTMLButtonElement>(null);
+  // Leaving for its GitHub pull request, it flies there.
+  useLayoutEffect(() => {
+    const el = row.current;
+    return () => {
+      const to = departures.get(local.id);
+      if (el && to) flyRow(el, to);
+    };
+  }, [local.id]);
   return (
     <button
+      ref={row}
       type="button"
       data-pull={localKey(local.id)}
       onClick={onSelect}

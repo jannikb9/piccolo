@@ -2,6 +2,7 @@ import { focusManager, keepPreviousData, QueryClient, useMutation, useQueries, u
 import { useEffect } from "react";
 import { githubJobLog, githubMergeAsync, githubMutation, githubRerun, githubRest, onRefresh, onWindowFocusChanged, type MergeAsyncResult } from "./api";
 import { readFailures } from "./failures";
+import { addedElsewhere } from "./lists";
 import { stackBelow } from "./stacks";
 import type { MergeMessage } from "./mergeMessage";
 import { pullKey, useStore } from "../store";
@@ -53,7 +54,10 @@ function cachedLists(): { data: PullLists; at: number } | undefined {
 }
 
 async function fetchAndCacheLists(): Promise<PullLists> {
-  const data = await fetchPullLists(useStore.getState().added);
+  const fetched = await fetchPullLists(useStore.getState().added);
+  const elsewhere = addedElsewhere(fetched);
+  for (const key of elsewhere) useStore.getState().remove(key);
+  const data = { ...fetched, added: fetched.added.filter((p) => !elsewhere.includes(pullKey(p))) };
   try {
     localStorage.setItem(LISTS_CACHE, JSON.stringify({ data, at: Date.now() }));
   } catch {
@@ -62,13 +66,17 @@ async function fetchAndCacheLists(): Promise<PullLists> {
   return data;
 }
 
+/** The sidebar's lists. With this module's client, so the local pull requests (which have their own) can read them too. */
 export function usePullLists() {
-  return useQuery({
-    queryKey: keys.lists,
-    queryFn: fetchAndCacheLists,
-    initialData: () => cachedLists()?.data,
-    initialDataUpdatedAt: () => cachedLists()?.at,
-  });
+  return useQuery(
+    {
+      queryKey: keys.lists,
+      queryFn: fetchAndCacheLists,
+      initialData: () => cachedLists()?.data,
+      initialDataUpdatedAt: () => cachedLists()?.at,
+    },
+    queryClient,
+  );
 }
 
 /** How often the open pull request is asked again while a check runs: with Piccolo in front, and behind. */
@@ -118,6 +126,12 @@ export async function addPull(pull: PullSummary) {
   // A fetch already under way doesn't know it yet.
   await queryClient.cancelQueries({ queryKey: keys.lists });
   queryClient.setQueryData<PullLists>(keys.lists, (l) => l && { ...l, added: [pull, ...l.added.filter((p) => p.id !== pull.id)] });
+}
+
+/** Adds a pull request by "owner/repo#number" and reads the lists again, to list it. */
+export function addPullByKey(key: string) {
+  useStore.getState().add(key);
+  return queryClient.invalidateQueries({ queryKey: keys.lists });
 }
 
 /** Takes a pull request added by hand off the sidebar. */

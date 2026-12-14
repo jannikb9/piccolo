@@ -34,7 +34,7 @@ const ACTOR = "login avatarUrl(size: 64) __typename";
 
 const LIST_FIELDS = `
   fragment ListFields on PullRequest {
-    id number title url isDraft state createdAt updatedAt
+    id number title url isDraft state createdAt updatedAt headRefName
     repository { nameWithOwner }
     author { ${ACTOR} }
     reviewDecision totalCommentsCount
@@ -72,6 +72,7 @@ type RawListPull = {
   state?: string;
   createdAt: string;
   updatedAt: string;
+  headRefName: string;
   repository: { nameWithOwner: string };
   author: RawActor;
   reviewDecision: string | null;
@@ -97,6 +98,7 @@ function toSummary(raw: RawListPull, reasons: Reason[]): PullSummary {
     number: raw.number,
     title: raw.title,
     url: raw.url,
+    headRef: raw.headRefName,
     draft: raw.isDraft,
     state: raw.state === "MERGED" ? "merged" : raw.state === "CLOSED" ? "closed" : "open",
     author: toActor(raw.author),

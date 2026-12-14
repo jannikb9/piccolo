@@ -87,8 +87,8 @@ mockState.merged.clear();
 mockState.repos.push(repo);
 // Claude opened the knight moves as a local pull request, and the flip as another.
 mockState.localPulls.push(
-  { id: 1, repo: REPO, branch: BRANCH, title: autoTitle(BRANCH), body: "Knights move in an L, and can jump over pieces.", authorName: "claude", closed: false, createdAt: minutesAgo(20), updatedAt: minutesAgo(20) },
-  { id: 2, repo: REPO, branch: "feat/flip-board", title: "Flip the board when playing black", body: "", authorName: "claude", closed: false, createdAt: minutesAgo(60 * 3), updatedAt: minutesAgo(60 * 3) },
+  { id: 1, repo: REPO, branch: BRANCH, title: autoTitle(BRANCH), body: "Knights move in an L, and can jump over pieces.", authorName: "claude", sessionId: null, closed: false, createdAt: minutesAgo(20), updatedAt: minutesAgo(20) },
+  { id: 2, repo: REPO, branch: "feat/flip-board", title: "Flip the board when playing black", body: "", authorName: "claude", sessionId: null, closed: false, createdAt: minutesAgo(60 * 3), updatedAt: minutesAgo(60 * 3) },
 );
 mockState.files[OTHER_WORKTREE] = [patchFile(OTHER_FILE.path, OTHER_FILE.main, OTHER_FILE.v1)];
 mockState.commitLog[OTHER_WORKTREE] = [["Flip the board when playing black", "You", 60 * 3]];

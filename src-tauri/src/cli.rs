@@ -295,7 +295,7 @@ fn pull_request(args: &[String], folder: &Folder) -> Result<()> {
                 }
             }
             let name = agent_name(args.value("--as"))?;
-            let pull = store.create_local_pull(&target, &title, &body, name.as_deref())?;
+            let pull = store.create_local_pull(&target, &title, &body, name.as_deref(), Caller::from_env().map(|c| c.id).as_deref())?;
             println!("Opened the pull request \"{}\" for {}. It shows in Piccolo, to be reviewed there.", pull.title, target.label());
         }
         "edit" => {

@@ -9,6 +9,7 @@ const pull = (id: string, updatedAt: string) => ({
   isDraft: false,
   createdAt: updatedAt,
   updatedAt,
+  headRefName: "feat",
   repository: { nameWithOwner: "o/r" },
   author: { login: "someone", __typename: "User" },
   reviewDecision: "APPROVED",

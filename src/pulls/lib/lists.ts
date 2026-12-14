@@ -19,11 +19,17 @@ export const isPrototype = (p: PullSummary) => p.labels.some((l) => l.name.toLow
 /**
  * The lists as shown: filtered, without dismissed pull requests, which are listed apart. Pull
  * requests added by hand are under Added while no other list has them, dismissed or not, labelled
- * prototype or not.
+ * prototype or not; an open one of the viewer's is with theirs, as GitHub's search lists it a
+ * little later (one just opened from a local pull request).
  */
 export function arrangePulls(lists: PullLists, filter: string, dismissed: Record<string, true>) {
-  const all = LISTS.flatMap((key) => lists[key]);
-  const ids = new Set(all.map((p) => p.id));
+  const ids = new Set(LISTS.flatMap((key) => lists[key]).map((p) => p.id));
+  const notListed = (lists.added ?? []).filter((p) => !ids.has(p.id));
+  const isOwn = (p: PullSummary) => p.state === "open" && p.reasons.includes("author");
+  const own = notListed.filter(isOwn);
+  const mine = own.length ? [...own, ...lists.mine].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : lists.mine;
+  const shown = { ...lists, mine };
+  const all = LISTS.flatMap((key) => shown[key]);
   const listed = (pulls: PullSummary[]) => filterPulls(pulls, filter).filter((p) => !dismissed[p.id]);
   const sections = SECTIONS.map((section) => ({
     ...section,
@@ -31,10 +37,20 @@ export function arrangePulls(lists: PullLists, filter: string, dismissed: Record
       section.key === "prototypes"
         ? groupStacks(listed(all.filter(isPrototype)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
         : section.key === "added"
-          ? groupStacks(filterPulls((lists.added ?? []).filter((p) => !ids.has(p.id)), filter))
-          : groupStacks(listed(lists[section.key].filter((p) => !isPrototype(p)))),
+          ? groupStacks(filterPulls(notListed.filter((p) => !isOwn(p)), filter))
+          : groupStacks(listed(shown[section.key].filter((p) => !isPrototype(p)))),
   }));
   return { sections, dismissed: filterPulls(all, filter).filter((p) => dismissed[p.id]) };
+}
+
+/**
+ * Pull requests added by hand (as "owner/repo#number") that another list has now, such as one opened
+ * on GitHub from Piccolo once GitHub's search finds it. They needn't stay added: that list shows them,
+ * and once merged or closed they leave the sidebar with it instead of falling back to Added.
+ */
+export function addedElsewhere(lists: PullLists): string[] {
+  const listed = new Set(LISTS.flatMap((key) => lists[key]).map((p) => `${p.repo}#${p.number}`));
+  return lists.added.map((p) => `${p.repo}#${p.number}`).filter((key) => listed.has(key));
 }
 
 export function filterPulls(pulls: PullSummary[], filter: string) {

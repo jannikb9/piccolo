@@ -50,6 +50,8 @@ export type LocalPull = {
   body: string;
   /** The agent that opened it, by the name it gave. */
   authorName: string | null;
+  /** The agent session that opened it, when known: the one told when it moves to GitHub. */
+  sessionId: string | null;
   closed: boolean;
   /** Epoch ms. */
   createdAt: number;

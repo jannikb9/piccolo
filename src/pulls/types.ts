@@ -42,6 +42,8 @@ export type PullSummary = {
   number: number;
   title: string;
   url: string;
+  /** The branch it merges, which a local pull request for the same branch is matched by. */
+  headRef: string;
   draft: boolean;
   /** Only added pull requests can be other than open. */
   state: "open" | "closed" | "merged";
