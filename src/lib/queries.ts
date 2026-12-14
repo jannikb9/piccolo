@@ -261,12 +261,16 @@ export function useSetLocalPullClosed() {
   );
 }
 
-/** Moves a local pull request to GitHub, see `api.createGithubPull`; resolves to its URL. */
-export function useCreateGithubPull() {
+/**
+ * Moves a local pull request to GitHub, see `api.createGithubPull`; resolves to its URL.
+ * `onCreated` hears of it before the local pull requests are read again, which have it closed.
+ */
+export function useCreateGithubPull(onCreated?: (id: number, url: string) => void) {
   return useMutation(
     {
       mutationKey: ["createGithubPull"],
       mutationFn: ({ id, worktree, base }: { id: number; worktree: Worktree; base: string | null }) => api.createGithubPull(id, worktree.path, base),
+      onSuccess: (url, { id }) => onCreated?.(id, url),
       onError: (error) => showError("Couldn't create the pull request on GitHub", String(error)),
       onSettled: () => Promise.all([keys.localPulls, keys.repos, ["pulls"]].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
     },

@@ -1,11 +1,11 @@
 import { QueryClientProvider, useQueries } from "@tanstack/react-query";
-import { GitMerge, GitPullRequest, GitPullRequestClosed } from "lucide-react";
+import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { api } from "../lib/api";
 import { flyRow } from "../lib/flight";
 import { queryClient, useSessions, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry, type WorktreeState } from "../lib/queries";
-import { addPullByKey, usePullLists } from "../pulls/lib/queries";
+import { listOpenedPull, usePullLists } from "../pulls/lib/queries";
 import { cn, timeAgo } from "../lib/utils";
 import { Section } from "../pulls/components/Sidebar";
 import { pullKey, useStore as usePullsStore } from "../pulls/store";
@@ -24,21 +24,38 @@ export type LocalItem = WorktreeEntry & { local: NonNullable<WorktreeEntry["loca
 /** How long a local pull request moving to GitHub stays listed while the GitHub one is read. */
 const MOVE_MS = 20_000;
 
+/** How long one just opened on GitHub reads Draft before it leaves for Your pull requests. */
+const DRAFT_MS = 700;
+
+/** A local pull request moving to GitHub: "owner/repo#number" of the GitHub one, and whether it's a draft there. */
+type Move = { to: string; draft: boolean };
+
 /**
- * Local pull requests moving to GitHub, by id: "owner/repo#number" of the GitHub one. They stay
- * listed, closed or not, until the GitHub one is (or for `MOVE_MS`), so one row takes over from the
- * other, flying there (`LocalRow`).
+ * Local pull requests moving to GitHub, by id. They stay listed, closed or not, until the GitHub
+ * one is (or for `MOVE_MS`), so one row takes over from the other, flying there (`LocalRow`).
  */
-const useMoves = create<{ moves: Record<number, string>; start: (id: number, to: string) => void }>((set) => ({
+const useMoves = create<{ moves: Record<number, Move>; start: (id: number, move: Move) => void }>((set) => ({
   moves: {},
-  start: (id, to) => {
-    set((s) => ({ moves: { ...s.moves, [id]: to } }));
-    setTimeout(() => set((s) => (s.moves[id] === to ? { moves: Object.fromEntries(Object.entries(s.moves).filter(([k]) => Number(k) !== id)) } : s)), MOVE_MS);
+  start: (id, move) => {
+    set((s) => ({ moves: { ...s.moves, [id]: move } }));
+    setTimeout(() => set((s) => (s.moves[id] === move ? { moves: Object.fromEntries(Object.entries(s.moves).filter(([k]) => Number(k) !== id)) } : s)), MOVE_MS);
   },
 }));
 
-/** Marks the local pull request `id` as moving to the GitHub one `to` ("owner/repo#number"). */
-export const startMove = (id: number, to: string) => useMoves.getState().start(id, to);
+/** Whether the local pull request `id` was just opened on GitHub as a draft, and is on its way there. */
+export const useMovingAsDraft = (id: number) => useMoves((s) => !!s.moves[id]?.draft);
+
+/**
+ * The local pull request `id` became the GitHub one `to` ("owner/repo#number"). It stays listed
+ * (reading Draft, if `draft`, for a moment first) until the GitHub one is, fetched by itself, and
+ * flies there; the GitHub one opens in its place if it was open.
+ */
+export async function moveToGithub(id: number, to: string, draft: boolean) {
+  useMoves.getState().start(id, { to, draft });
+  await listOpenedPull(to, draft ? DRAFT_MS : 0);
+  const pulls = usePullsStore.getState();
+  if (pulls.selected === localKey(id)) pulls.select(to);
+}
 
 /** "owner/repo#number" of a GitHub pull request's URL. */
 const keyOfUrl = (url: string) => {
@@ -50,7 +67,7 @@ const keyOfUrl = (url: string) => {
  * The GitHub pull request each local one became, by local id ("owner/repo#number"), and the ones
  * the sidebar lists. Found by its branch and repository among the listed ones, which an agent's
  * `gh pr create` lands in as soon as the lists are read; by the branch's own pull request, which
- * is asked every minute while a local one is open; or as Create on GitHub said (`startMove`).
+ * is asked every minute while a local one is open; or as Create on GitHub said (`moveToGithub`).
  */
 function useGithubTargets(entries: WorktreeEntry[]) {
   const lists = usePullLists().data;
@@ -71,7 +88,7 @@ function useGithubTargets(entries: WorktreeEntry[]) {
     if (!e.local) continue;
     const listed = candidates.find((p) => p.headRef === e.local!.branch && [e.repo.id, e.repo.path].includes(pathOf.get(p.repo) ?? ""));
     const own = e.github?.state === "open" ? keyOfUrl(e.github.url) : undefined;
-    const target = (listed && pullKey(listed)) ?? own ?? moves[e.local.id];
+    const target = (listed && pullKey(listed)) ?? own ?? moves[e.local.id]?.to;
     if (target) targets.set(e.local.id, target);
   }
   return { targets, listed: new Set(listedPulls.map(pullKey)), moves };
@@ -130,13 +147,11 @@ function useAdoptGithubPulls(entries: WorktreeEntry[], targets: Map<number, stri
       if (handled.current.has(item)) continue;
       handled.current.add(item);
       const [id, to, isListed] = [Number(item.slice(0, item.indexOf(":"))), item.slice(item.indexOf(":") + 1, -2), item.endsWith(":1")];
-      if (!isListed) {
-        startMove(id, to);
-        addPullByKey(to);
-      }
+      // Create on GitHub moves it itself.
+      if (id in useMoves.getState().moves) continue;
       close({ id, closed: true });
-      const pulls = usePullsStore.getState();
-      if (pulls.selected === localKey(id)) pulls.select(to);
+      if (!isListed) void moveToGithub(id, to, false);
+      else if (usePullsStore.getState().selected === localKey(id)) usePullsStore.getState().select(to);
     }
   }, [key, close]);
 }
@@ -186,6 +201,7 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
   // Only running sessions, as on a worktree's row; the branch row lists the rest.
   const agents = [...new Set(useSessions(worktree).filter((s) => s.running).map((s) => s.agent))];
   const row = useRef<HTMLButtonElement>(null);
+  const draft = useMovingAsDraft(local.id);
   // Leaving for its GitHub pull request, it flies there.
   useLayoutEffect(() => {
     const el = row.current;
@@ -207,7 +223,7 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
       )}
     >
       <span className="absolute top-2.5 left-2">
-        <LocalStateIcon state={state} />
+        {draft ? <GitPullRequestDraft size={14} className="text-fg-subtle" aria-label="Draft pull request" /> : <LocalStateIcon state={state} />}
       </span>
       <span className="line-clamp-2 pr-4 text-[13px] leading-[18px] text-fg-muted">{local.title}</span>
       <span className="flex items-center gap-1.5 text-[11.5px] text-fg-faint">

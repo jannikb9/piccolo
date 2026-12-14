@@ -137,6 +137,11 @@ export async function fetchPullLists(added: string[] = []): Promise<PullLists> {
 /** A pull request found or added by hand: "author" is the only reason it can know. */
 const summaryFor = (raw: RawListPull, viewer: string) => toSummary(raw, raw.author?.login === viewer ? ["author"] : []);
 
+/** Pull requests as the sidebar lists them, by "owner/repo#number": `viewer`'s own are theirs. */
+export async function fetchPullSummaries(keys: string[], viewer: string): Promise<PullSummary[]> {
+  return (await fetchRawPulls(keys)).map((raw) => summaryFor(raw, viewer));
+}
+
 /** Pull requests by "owner/repo#number", in one query, in that order. Ones that don't exist are left out. */
 async function fetchRawPulls(keys: string[]): Promise<RawListPull[]> {
   if (keys.length === 0) return [];

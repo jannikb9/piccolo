@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
+import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queryClient, useChangedFiles, useCommits, useCreateGithubPull, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
 import { agentLabel, ago, cn } from "../lib/utils";
@@ -12,9 +12,7 @@ import { AgentIcon } from "./AgentIcon";
 import { Markdown } from "./Markdown";
 import { PullAgentActions, PullDiffControls, PullReview } from "./PullReview";
 import { SplitButton } from "./SessionList";
-import { addPullByKey } from "../pulls/lib/queries";
-import { useStore as usePullsStore } from "../pulls/store";
-import { startMove } from "./LocalPulls";
+import { moveToGithub, useMovingAsDraft } from "./LocalPulls";
 
 /**
  * A local pull request, laid out as a GitHub one: its title and actions, its branch with the
@@ -38,6 +36,8 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
   const [editing, setEditing] = useState(false);
   useShortcut("f", () => setTab((t) => (t === "files" ? "conversation" : "files")), !!pull);
   const setClosed = useSetLocalPullClosed();
+  // Closed as it moves to GitHub, but not to reopen.
+  const moving = useMovingAsDraft(id);
   // As many as the Overview's line counts: uncommitted changes included.
   const files = useChangedFiles(entry?.worktree, entry?.base ?? null, "all", ALL_CHANGES).data;
 
@@ -62,19 +62,21 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
             <IconButton label="Edit the title and description" onClick={edit}>
               <Pencil size={14} />
             </IconButton>
-            <IconButton
-              label={pull.closed ? "Reopen the pull request" : "Close the pull request"}
-              onClick={() => setClosed.mutate({ id: pull.id, closed: !pull.closed })}
-            >
-              {pull.closed ? <Undo2 size={14} /> : <X size={14} />}
-            </IconButton>
+            {!moving && (
+              <IconButton
+                label={pull.closed ? "Reopen the pull request" : "Close the pull request"}
+                onClick={() => setClosed.mutate({ id: pull.id, closed: !pull.closed })}
+              >
+                {pull.closed ? <Undo2 size={14} /> : <X size={14} />}
+              </IconButton>
+            )}
             <CopyButton text={pull.branch} label={`Copy branch ${pull.branch}`} icon={GitBranch} shortcut="b" />
           </span>
         )}
       </header>
       {pull && (
         <div className="@container flex h-11 shrink-0 items-center gap-2.5 border-b border-border-subtle px-5">
-          <LocalBadge state={entry?.state ?? (pull.closed ? "closed" : "open")} />
+          <LocalBadge id={pull.id} state={entry?.state ?? (pull.closed ? "closed" : "open")} />
           <span className="truncate text-[12.5px] text-fg-subtle">{entry?.repo.name}</span>
           <BranchRef branch={pull.branch} base={entry?.base?.replace(/^origin\//, "") ?? null} />
           {entry && (
@@ -118,22 +120,12 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
  * description. GitHub's is shown from then on, as it's listed with the GitHub ones.
  */
 function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry }) {
-  const create = useCreateGithubPull();
-  const select = usePullsStore((s) => s.select);
-  const run = () =>
-    create.mutate(
-      { id: pull.id, worktree: entry.worktree, base: entry.base?.replace(/^origin\//, "") ?? null },
-      {
-        onSuccess: (url) => {
-          const [, slug, number] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url) ?? [];
-          if (!slug) return;
-          // Listed here until the lists have it, then it flies over to Your pull requests.
-          startMove(pull.id, `${slug}#${number}`);
-          addPullByKey(`${slug}#${number}`);
-          select(`${slug}#${number}`);
-        },
-      },
-    );
+  // It reads Draft here and in the sidebar, then flies over to Your pull requests, opening there.
+  const create = useCreateGithubPull((id, url) => {
+    const [, slug, number] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url) ?? [];
+    if (slug) void moveToGithub(id, `${slug}#${number}`, true);
+  });
+  const run = () => create.mutate({ id: pull.id, worktree: entry.worktree, base: entry.base?.replace(/^origin\//, "") ?? null });
   const tooltip = (
     <>
       Push {pull.branch} and open this pull request on GitHub as a draft
@@ -154,15 +146,17 @@ function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry
   );
 }
 
-function LocalBadge({ state }: { state: WorktreeEntry["state"] }) {
-  const [icon, label, className] =
-    state === "merged"
+function LocalBadge({ id, state }: { id: number; state: WorktreeEntry["state"] }) {
+  const draft = useMovingAsDraft(id);
+  const [icon, label, className] = draft
+    ? [<GitPullRequestDraft size={14} />, "Draft", "bg-bg-active text-fg-muted"]
+    : state === "merged"
       ? [<GitMerge size={14} />, "Merged", "bg-merged text-white"]
       : state === "closed"
         ? [<GitPullRequestClosed size={14} />, "Closed", "bg-del text-white"]
         : [<GitPullRequest size={14} />, "Local", "bg-accent text-white"];
   return (
-    <Tooltip label="On this computer only: it isn't on GitHub">
+    <Tooltip label={draft ? "Opened on GitHub as a draft" : "On this computer only: it isn't on GitHub"}>
       <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium", className)}>
         {icon}
         {label}

@@ -13,6 +13,7 @@ import {
   fetchPullDetail,
   fetchPullFiles,
   fetchPullLists,
+  fetchPullSummaries,
   fetchReferences,
   fetchRepoLabels,
   fetchSearchOwners,
@@ -132,6 +133,22 @@ export async function addPull(pull: PullSummary) {
 export function addPullByKey(key: string) {
   useStore.getState().add(key);
   return queryClient.invalidateQueries({ queryKey: keys.lists });
+}
+
+/**
+ * Lists a pull request just opened (by "owner/repo#number") with the viewer's, fetched by itself:
+ * GitHub's search finds it only a little later. Its page is read meanwhile, so it opens filled in.
+ * Not listed before `notBefore` ms.
+ */
+export async function listOpenedPull(key: string, notBefore = 0) {
+  const [repo, number] = key.split("#");
+  const viewer = queryClient.getQueryData<PullLists>(keys.lists)?.viewer;
+  void queryClient.prefetchQuery({ queryKey: keys.detail(repo, Number(number)), queryFn: () => fetchPullDetail(repo, Number(number)) });
+  const [[pull]] = await Promise.all([
+    viewer ? fetchPullSummaries([key], viewer).catch(() => []) : [],
+    new Promise((done) => setTimeout(done, notBefore)),
+  ]);
+  return pull ? addPull(pull) : addPullByKey(key);
 }
 
 /** Takes a pull request added by hand off the sidebar. */
