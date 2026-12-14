@@ -2,6 +2,7 @@ import { Check, ChevronRight, CircleDot, ExternalLink, EyeOff, FileCode2, Loader
 import { parsePatchFiles, type FileDiffOptions } from "@pierre/diffs";
 import { FileDiff as HighlightedDiff } from "@pierre/diffs/react";
 import { useMemo, useState, type ReactNode } from "react";
+import { RequestChangesButton } from "../../components/RequestBotChanges";
 import { openLink } from "../lib/api";
 import { botName, cleanBody, isKnownReviewer, isQuietBot } from "../lib/bots";
 import { unsafeCSS, viewStyle } from "../lib/codeViewStyle";
@@ -209,6 +210,7 @@ function ThreadCard({ thread, since, viewer }: { thread: Thread; since: string |
             <div className="min-w-0 flex-1">
               <ThreadReply thread={thread} />
             </div>
+            {isBot(first.author) && !thread.resolved && <RequestChangesButton thread={thread} />}
             <ResolveButton thread={thread} onResolved={() => setOpen(false)} />
           </div>
         </div>
@@ -299,7 +301,7 @@ export function Bots({
       <SectionTitle count={list.length}>{title}</SectionTitle>
       <div className="space-y-2">
         {list.map((b) => (
-          <BotCard key={b.actor.login} actor={b.actor} items={b.items} since={since} viewer={viewer} previewComments={previewComments} />
+          <BotCard key={b.actor.login} actor={b.actor} items={b.items} since={since} viewer={viewer} previewComments={previewComments} reviews={id === "bots"} />
         ))}
       </div>
     </section>
@@ -312,12 +314,15 @@ function BotCard({
   since,
   viewer,
   previewComments,
+  reviews,
 }: {
   actor: Actor;
   items: Item[];
   since: string | null;
   viewer: string;
   previewComments: Set<string>;
+  /** A bot that reviews the code: what it says can go to an agent to address (Request changes). */
+  reviews: boolean;
 }) {
   const notes = items.filter((i) => i.kind !== "thread");
   const threads = items.filter((i): i is Extract<Item, { kind: "thread" }> => i.kind === "thread");
@@ -347,6 +352,7 @@ function BotCard({
         </span>
         {latestComment && (
           <span className="flex items-center gap-1">
+            {reviews && latestBody && <RequestChangesButton comment={latestComment} compact />}
             <QuoteReplyButton comment={latestComment} />
             {reactions.picker}
           </span>

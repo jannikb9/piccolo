@@ -109,7 +109,7 @@ export function PullList({ local }: { local?: ReactNode }) {
                   unread={pulls.some((p) => isUnread(seen, p))}
                   collapsed={!!collapsed[key]}
                   onToggle={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
-                  aside={key === "merged" && <RangeSwitch value={mergedRange} onChange={setMergedRange} />}
+                  aside={key === "merged" && !collapsed[key] && <RangeSwitch value={mergedRange} onChange={setMergedRange} />}
                 >
                   {pulls.length === 0 ? (
                     <p className="px-2 pb-1 text-[12px] text-fg-faint">

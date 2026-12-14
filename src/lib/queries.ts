@@ -477,6 +477,23 @@ export const useAddGeneralThread = (worktree: Worktree) =>
     api.addGeneralThread(worktree.path, body, images.map(toUpload)),
   );
 
+/**
+ * A comment from GitHub added to the branch's review, so Request changes sends it to an agent:
+ * on its lines where the branch's diff still has them (`at`), else on the branch as a whole.
+ */
+export function useAddGithubComment(worktree: Worktree, base: string | null) {
+  return useCommentMutation(async ({ body, at }: { body: string; at: { file: string; range: LineRange } | null }) => {
+    if (at) {
+      try {
+        return await api.addThread({ path: worktree.path, base, scope: "all", file: at.file, oldFile: null, range: at.range, body, images: [] });
+      } catch {
+        // The lines aren't in the diff any more: about the branch, then.
+      }
+    }
+    return api.addGeneralThread(worktree.path, body, []);
+  });
+}
+
 export const useReplyThread = () =>
   useCommentMutation((args: { id: number; body: string; images: DraftImage[] }) =>
     api.replyThread(args.id, args.body, args.images.map(toUpload)),

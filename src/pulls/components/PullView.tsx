@@ -35,6 +35,7 @@ import { Files } from "./Files";
 import { StackMap } from "./StackMap";
 import { CheckOutBanner } from "./CheckOutBanner";
 import { PullAgentActions, PullDiffControls, PullReview } from "../../components/PullReview";
+import { RequestChangesProvider } from "../../components/RequestBotChanges";
 import { usePullWorktree } from "../../lib/queries";
 import { Avatar, CopyButton, IconButton, scrollToSection, Skeleton, Tooltip } from "./ui";
 
@@ -163,16 +164,18 @@ export function PullView({
         ) : detail.isError ? (
           <p className="selectable p-6 text-del">{String(detail.error.message ?? detail.error)}</p>
         ) : (
-          <Detail
-            pull={detail.data}
-            since={since}
-            viewer={viewer}
-            tab={tab}
-            commit={commit}
-            onCommit={setCommit}
-            review={review}
-            checkOut={checkOut}
-          />
+          <RequestChangesProvider repo={local.repo} worktree={local.worktree}>
+            <Detail
+              pull={detail.data}
+              since={since}
+              viewer={viewer}
+              tab={tab}
+              commit={commit}
+              onCommit={setCommit}
+              review={review}
+              checkOut={checkOut}
+            />
+          </RequestChangesProvider>
         )}
       </div>
     </main>
