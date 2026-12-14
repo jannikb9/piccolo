@@ -5,6 +5,15 @@ installed version when it offers an update, and the release's GitHub page shows 
 release needs a `## <version> — <date>` section before `scripts/release.sh` publishes it. Keep
 each entry on one line, as both show line breaks as they are.
 
+## 2.0.1 — 2026-12-14
+
+- **Create on GitHub**: a local pull request's header pushes the branch and opens it on GitHub as a draft, with its title and description. The agent that opened it is told, so it doesn't open one too.
+- **Local pull requests move over in one go**: once a branch's pull request is on GitHub, the local one is no longer listed beside it. It flies over to Your pull requests, and the GitHub one opens in its place.
+- **Edit GitHub pull requests**: pencils edit the title and the description in place, and the repository's most used label is a click away.
+- **Review threads show their code**: each thread shows the lines it was made on, as GitHub does. Bots that review code are listed under the description, other apps like CI under Checks.
+- **An Overview like GitHub's**: pull requests open on their description, and a local one's says who opened it, its commits, files and lines. The size shows once, on Files changed.
+- **Clean Up Worktrees keeps its list**: deleted worktrees stay in the dialog, marked deleted, one failure no longer stops the rest, and main worktrees can switch back to the default branch.
+
 ## 2.0.0 — 2026-12-08
 
 - **Everything is a pull request**: agents open a local pull request for their branch with `piccolo pr create`, giving it a title and a description, and change, show or close it with `pr edit`, `pr view` and `pr close`. Local pull requests are listed first in the sidebar and laid out like GitHub's: the description on Conversation, the review on Files changed.
