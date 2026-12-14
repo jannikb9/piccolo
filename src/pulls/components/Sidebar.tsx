@@ -106,7 +106,8 @@ export function PullList({ local }: { local?: ReactNode }) {
                   key={key}
                   title={title}
                   count={pulls.length}
-                  unread={pulls.some((p) => isUnread(seen, p))}
+                  // Merging changes a pull request, which isn't news to read.
+                  unread={key !== "merged" && pulls.some((p) => isUnread(seen, p))}
                   collapsed={!!collapsed[key]}
                   onToggle={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
                   aside={key === "merged" && !collapsed[key] && <RangeSwitch value={mergedRange} onChange={setMergedRange} />}
