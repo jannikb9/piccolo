@@ -68,13 +68,17 @@ const keyOfUrl = (url: string) => {
  * the sidebar lists. Found by its branch and repository among the listed ones, which an agent's
  * `gh pr create` lands in as soon as the lists are read; by the branch's own pull request, which
  * is asked every minute while a local one is open; or as Create on GitHub said (`moveToGithub`).
+ * It may be merged already, if after the local one was opened.
  */
 function useGithubTargets(entries: WorktreeEntry[]) {
   const lists = usePullLists().data;
   const moves = useMoves((s) => s.moves);
-  const listedPulls = useMemo(() => (lists ? [...lists.mine, ...lists.reviewRequested, ...lists.involved, ...lists.added] : []), [lists]);
+  const listedPulls = useMemo(
+    () => (lists ? [...lists.mine, ...lists.reviewRequested, ...lists.involved, ...lists.added, ...(lists.merged ?? [])] : []),
+    [lists],
+  );
   const branches = new Set(entries.flatMap((e) => (e.local ? [e.local.branch] : [])));
-  const candidates = listedPulls.filter((p) => p.state === "open" && branches.has(p.headRef));
+  const candidates = listedPulls.filter((p) => (p.state === "open" || p.state === "merged") && branches.has(p.headRef));
   const slugs = [...new Set(candidates.map((p) => p.repo))].sort();
   // Asked again once another repository is known.
   const ids = [...new Set(entries.map((e) => e.repo.id))].sort();
@@ -84,14 +88,24 @@ function useGithubTargets(entries: WorktreeEntry[]) {
   );
   const pathOf = new Map(slugs.map((slug, i) => [slug, paths[i]?.data]));
   const targets = new Map<number, string>();
+  const merged = new Set<string>();
   for (const e of entries) {
-    if (!e.local) continue;
-    const listed = candidates.find((p) => p.headRef === e.local!.branch && [e.repo.id, e.repo.path].includes(pathOf.get(p.repo) ?? ""));
-    const own = e.github?.state === "open" ? keyOfUrl(e.github.url) : undefined;
-    const target = (listed && pullKey(listed)) ?? own ?? moves[e.local.id]?.to;
-    if (target) targets.set(e.local.id, target);
+    const local = e.local;
+    if (!local) continue;
+    const listed = candidates.find(
+      (p) =>
+        p.headRef === local.branch &&
+        [e.repo.id, e.repo.path].includes(pathOf.get(p.repo) ?? "") &&
+        // One merged before is an earlier pull request of a branch name used again.
+        (p.state === "open" || Date.parse(p.mergedAt ?? "") > local.createdAt),
+    );
+    const own = e.github?.state === "open" || e.github?.state === "merged" ? keyOfUrl(e.github.url) : undefined;
+    const target = (listed && pullKey(listed)) ?? own ?? moves[local.id]?.to;
+    if (!target) continue;
+    targets.set(local.id, target);
+    if (listed ? listed.state === "merged" : !!own && e.github?.state === "merged") merged.add(target);
   }
-  return { targets, listed: new Set(listedPulls.map(pullKey)), moves };
+  return { targets, merged, listed: new Set(listedPulls.map(pullKey)), moves };
 }
 
 /**
@@ -102,7 +116,7 @@ function useGithubTargets(entries: WorktreeEntry[]) {
  */
 export function useLocalItems(filter = "") {
   const { loading, entries } = useWorktreeOverview();
-  const { targets, listed, moves } = useGithubTargets(entries);
+  const { targets, merged, listed, moves } = useGithubTargets(entries);
   const items = useMemo(() => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
     return entries
@@ -119,7 +133,7 @@ export function useLocalItems(filter = "") {
       .map((e) => (e.local.closed && e.state === "closed" ? { ...e, state: "open" as const } : e))
       .sort((a, b) => b.local.createdAt - a.local.createdAt);
   }, [entries, filter, targets, listed, moves]);
-  return { loading, items, entries, targets, listed };
+  return { loading, items, entries, targets, merged, listed };
 }
 
 /**
@@ -134,7 +148,7 @@ const departures = new Map<number, string>();
  * GitHub one. One the lists don't have yet is added to them, and stays listed here until they do.
  * If the local one was open, the GitHub one opens in its place.
  */
-function useAdoptGithubPulls(entries: WorktreeEntry[], targets: Map<number, string>, listed: Set<string>) {
+function useAdoptGithubPulls(entries: WorktreeEntry[], targets: Map<number, string>, merged: Set<string>, listed: Set<string>) {
   const { mutate: close } = useSetLocalPullClosed();
   const adopted = entries.flatMap((e) => {
     const target = e.local && !e.local.closed ? targets.get(e.local.id) : undefined;
@@ -150,10 +164,11 @@ function useAdoptGithubPulls(entries: WorktreeEntry[], targets: Map<number, stri
       // Create on GitHub moves it itself.
       if (id in useMoves.getState().moves) continue;
       close({ id, closed: true });
-      if (!isListed) void moveToGithub(id, to, false);
+      // A merged one is listed under Merged once the lists are read again.
+      if (!isListed && !merged.has(to)) void moveToGithub(id, to, false);
       else if (usePullsStore.getState().selected === localKey(id)) usePullsStore.getState().select(to);
     }
-  }, [key, close]);
+  }, [key, close, merged]);
 }
 
 /** The sidebar's first section: pull requests agents opened on this computer. */
@@ -170,8 +185,8 @@ function Local() {
   const filter = usePullsStore((s) => s.filter);
   const selected = usePullsStore((s) => s.selected);
   const select = usePullsStore((s) => s.select);
-  const { loading, items, entries, targets, listed } = useLocalItems(filter);
-  useAdoptGithubPulls(entries, targets, listed);
+  const { loading, items, entries, targets, merged, listed } = useLocalItems(filter);
+  useAdoptGithubPulls(entries, targets, merged, listed);
   departures.clear();
   for (const [id, to] of targets) if (listed.has(to)) departures.set(id, to);
   if (loading) return null;

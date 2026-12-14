@@ -19,11 +19,12 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flyRow } from "../../lib/flight";
 import { queryClient, removePull, usePullLists } from "../lib/queries";
 import { cn, repoName, timeAgo } from "../lib/utils";
 import { isUnread, pullKey, useStore } from "../store";
-import { arrangePulls, stackKey } from "../lib/lists";
+import { arrangePulls, mergedSince, stackKey, type MergedRange } from "../lib/lists";
 import type { PullLists, PullSummary, Reason } from "../types";
 import { AddPull } from "./AddPull";
 import { Avatar, Skeleton, Tooltip } from "./ui";
@@ -63,8 +64,12 @@ export function PullList({ local }: { local?: ReactNode }) {
   const dismiss = useStore((s) => s.dismiss);
   const restore = useStore((s) => s.restore);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({ dismissed: true });
-  const arranged = useMemo(() => (lists.data ? arrangePulls(lists.data, filter, dismissedIds) : null), [lists.data, filter, dismissedIds]);
+  const mergedRange = useStore((s) => s.mergedRange);
+  const setMergedRange = useStore((s) => s.setMergedRange);
+  const since = mergedSince(mergedRange);
+  const arranged = useMemo(() => (lists.data ? arrangePulls(lists.data, filter, dismissedIds, since) : null), [lists.data, filter, dismissedIds, since]);
   const loaded = !!lists.data;
+  mergedKeys = new Set(arranged?.sections.find((s) => s.key === "merged")?.pulls.map(pullKey));
 
   // The selected pull request stays in view, also when the app opens on one further down.
   useEffect(() => {
@@ -104,9 +109,16 @@ export function PullList({ local }: { local?: ReactNode }) {
                   unread={pulls.some((p) => isUnread(seen, p))}
                   collapsed={!!collapsed[key]}
                   onToggle={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
+                  aside={key === "merged" && <RangeSwitch value={mergedRange} onChange={setMergedRange} />}
                 >
                   {pulls.length === 0 ? (
-                    <p className="px-2 pb-1 text-[12px] text-fg-faint">{filter ? "No matches" : empty}</p>
+                    <p className="px-2 pb-1 text-[12px] text-fg-faint">
+                      {filter ? "No matches" : key === "merged" ? (mergedRange === "today" ? "None merged today" : "None merged this week") : empty}
+                    </p>
+                  ) : key === "merged" ? (
+                    pulls.map((p) => (
+                      <PullRow key={p.id} pull={p} joined={NOT_JOINED} mine selected={selected === pullKey(p)} unread={false} onSelect={() => select(pullKey(p))} />
+                    ))
                   ) : (
                     pulls.map((p, i) => (
                       <PullRow
@@ -123,6 +135,7 @@ export function PullList({ local }: { local?: ReactNode }) {
                             : { label: "Dismiss: hide it from the list", icon: <EyeOff size={12} />, run: () => dismiss(p.id) }
                         }
                         faded={key === "added" && p.state !== "open"}
+                        flies
                       />
                     ))
                   )}
@@ -165,6 +178,7 @@ export function Section({
   unread,
   collapsed,
   onToggle,
+  aside,
   children,
 }: {
   title: string;
@@ -172,24 +186,60 @@ export function Section({
   unread: boolean;
   collapsed: boolean;
   onToggle: () => void;
+  /** At the header's end, such as a switch for what's listed. */
+  aside?: ReactNode;
   children: ReactNode;
 }) {
   return (
     <section className="mt-2">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12px] font-semibold text-fg-subtle hover:text-fg"
-      >
-        <ChevronRight size={12} className={cn("-ml-1 text-fg-faint transition-transform", !collapsed && "rotate-90")} />
-        {title}
-        <span className="tabular rounded-full bg-bg-active px-1.5 text-[11px] leading-[18px] font-medium text-fg-muted">{count}</span>
-        {unread && collapsed && <span className="size-1.5 rounded-full bg-news" />}
-      </button>
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={onToggle}
+          className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[12px] font-semibold text-fg-subtle hover:text-fg"
+        >
+          <ChevronRight size={12} className={cn("-ml-1 text-fg-faint transition-transform", !collapsed && "rotate-90")} />
+          {title}
+          <span className="tabular rounded-full bg-bg-active px-1.5 text-[11px] leading-[18px] font-medium text-fg-muted">{count}</span>
+          {unread && collapsed && <span className="size-1.5 rounded-full bg-news" />}
+        </button>
+        {aside}
+      </div>
       {!collapsed && children}
     </section>
   );
 }
+
+const RANGES: { value: MergedRange; label: string }[] = [
+  { value: "today", label: "Today" },
+  { value: "week", label: "Last week" },
+];
+
+/** Which merged pull requests are listed: today's, or the last seven days'. */
+function RangeSwitch({ value, onChange }: { value: MergedRange; onChange: (range: MergedRange) => void }) {
+  return (
+    <div role="radiogroup" aria-label="Merged" className="mr-1 flex shrink-0 rounded-md bg-bg-active p-px text-[11px] font-medium">
+      {RANGES.map((r) => (
+        <button
+          key={r.value}
+          type="button"
+          role="radio"
+          aria-checked={value === r.value}
+          onClick={() => onChange(r.value)}
+          className={cn("rounded-[5px] px-1.5 leading-[18px]", value === r.value ? "bg-bg-raised text-fg shadow-sm" : "text-fg-subtle hover:text-fg")}
+        >
+          {r.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * The pull requests the Merged section lists, as the sidebar last rendered: one leaving another
+ * list for it flies there (`PullRow`).
+ */
+let mergedKeys = new Set<string>();
 
 function ListSkeleton() {
   return (
@@ -230,6 +280,7 @@ function PullRow({
   onSelect,
   action,
   faded,
+  flies,
 }: {
   pull: PullSummary;
   joined: Joined;
@@ -238,15 +289,26 @@ function PullRow({
   unread: boolean;
   onSelect: () => void;
   /** A button that shows on hover, in place of the unread dot. */
-  action: RowAction;
+  action?: RowAction;
   faded?: boolean;
+  /** Merged, it flies to its row under Merged as it leaves. */
+  flies?: boolean;
 }) {
   const reason = pull.reasons.map((r) => REASONS[r]).find(Boolean);
+  const key = pullKey(pull);
+  const row = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const el = row.current;
+    return () => {
+      if (flies && el && mergedKeys.has(key)) flyRow(el, key);
+    };
+  }, [flies, key]);
   return (
     <div className="group/row relative">
       <button
+        ref={row}
         type="button"
-        data-pull={pullKey(pull)}
+        data-pull={key}
         onClick={onSelect}
         className={cn(
           "relative mb-px flex w-full flex-col gap-1 rounded-lg py-2 pr-2 pl-7 text-left",
@@ -267,7 +329,7 @@ function PullRow({
           </span>
           {pull.stack && <StackBadge place={pull.stack} />}
           <span>·</span>
-          <span className="shrink-0">{timeAgo(pull.updatedAt)}</span>
+          <span className="shrink-0">{timeAgo(pull.mergedAt ?? pull.updatedAt)}</span>
           {reason && (
             <Tooltip label={reason.label}>
               <span className="shrink-0 text-fg-faint">{reason.icon}</span>
@@ -288,16 +350,18 @@ function PullRow({
         </span>
         {unread && <span className="absolute top-3 right-2 size-1.5 rounded-full bg-news group-hover/row:hidden" aria-label="Updated since you looked" />}
       </button>
-      <Tooltip label={action.label}>
-        <button
-          type="button"
-          aria-label={action.label}
-          onClick={action.run}
-          className="absolute top-1.5 right-1 hidden size-6 items-center justify-center rounded text-fg-faint group-hover/row:flex hover:bg-bg-active hover:text-fg"
-        >
-          {action.icon}
-        </button>
-      </Tooltip>
+      {action && (
+        <Tooltip label={action.label}>
+          <button
+            type="button"
+            aria-label={action.label}
+            onClick={action.run}
+            className="absolute top-1.5 right-1 hidden size-6 items-center justify-center rounded text-fg-faint group-hover/row:flex hover:bg-bg-active hover:text-fg"
+          >
+            {action.icon}
+          </button>
+        </Tooltip>
+      )}
     </div>
   );
 }
@@ -368,5 +432,6 @@ export function ChecksIcon({ state, size = 12 }: { state: PullSummary["checks"];
 /** The pull requests as listed, after the filter, in order: for moving through them with keys. */
 export function useVisiblePulls(lists: PullLists | undefined, filter: string): PullSummary[] {
   const dismissed = useStore((s) => s.dismissed);
-  return useMemo(() => (lists ? arrangePulls(lists, filter, dismissed).sections.flatMap((s) => s.pulls) : []), [lists, filter, dismissed]);
+  const since = mergedSince(useStore((s) => s.mergedRange));
+  return useMemo(() => (lists ? arrangePulls(lists, filter, dismissed, since).sections.flatMap((s) => s.pulls) : []), [lists, filter, dismissed, since]);
 }

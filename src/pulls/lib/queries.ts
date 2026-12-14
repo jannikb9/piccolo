@@ -48,14 +48,14 @@ function cachedLists(): { data: PullLists; at: number } | undefined {
   try {
     const cached = JSON.parse(localStorage.getItem(LISTS_CACHE) ?? "null");
     // Lists cached before pull requests could be added have none.
-    return cached?.data?.mine ? { ...cached, data: { added: [], ...cached.data } } : undefined;
+    return cached?.data?.mine ? { ...cached, data: { added: [], merged: [], ...cached.data } } : undefined;
   } catch {
     return undefined;
   }
 }
 
 async function fetchAndCacheLists(): Promise<PullLists> {
-  const fetched = await fetchPullLists(useStore.getState().added);
+  const fetched = withJustMerged(await fetchPullLists(useStore.getState().added));
   const elsewhere = addedElsewhere(fetched);
   for (const key of elsewhere) useStore.getState().remove(key);
   const data = { ...fetched, added: fetched.added.filter((p) => !elsewhere.includes(pullKey(p))) };
@@ -108,8 +108,50 @@ export function usePullDetail(repo: string | null, number: number | null) {
   });
 }
 
+/** How long a pull request seen merged is listed so while GitHub's search doesn't know. */
+const JUST_MERGED_MS = 10 * 60_000;
+
+/** Pull requests seen merged, by id, as the Merged section lists them (or null, not the viewer's), and since when. */
+const justMerged = new Map<string, { pull: PullSummary | null; at: number }>();
+
+/** `lists` with the pull requests seen merged out of the open ones, and the viewer's in Merged, till the search has them there. */
+function withJustMerged(lists: PullLists): PullLists {
+  for (const [id, { pull, at }] of justMerged) {
+    const searched = lists.merged.some((p) => p.id === id);
+    const stale = (["mine", "reviewRequested", "involved"] as const).some((s) => lists[s].some((p) => p.id === id));
+    if ((pull ? searched : !stale) || Date.now() - at > JUST_MERGED_MS) justMerged.delete(id);
+  }
+  if (justMerged.size === 0) return lists;
+  const gone = (p: PullSummary) => !justMerged.has(p.id);
+  const extra = [...justMerged.values()].flatMap(({ pull }) => (pull && !lists.merged.some((p) => p.id === pull.id) ? [pull] : []));
+  return {
+    ...lists,
+    mine: lists.mine.filter(gone),
+    reviewRequested: lists.reviewRequested.filter(gone),
+    involved: lists.involved.filter(gone),
+    merged: [...extra, ...lists.merged],
+  };
+}
+
+/**
+ * `pull` was merged: it leaves the open lists at once, and one of the viewer's is listed under
+ * Merged (flying there), though GitHub's search knows only a little later.
+ */
+function showMergedInLists(pull: PullDetail) {
+  const lists = queryClient.getQueryData<PullLists>(keys.lists);
+  if (!lists || justMerged.has(pull.id) || lists.merged.some((p) => p.id === pull.id)) return;
+  const sections = ["mine", "reviewRequested", "involved", "added"] as const;
+  // Listed open: merged since the lists were read (not one added by hand that was merged long ago).
+  const listed = sections.flatMap((s) => lists[s]).find((p) => p.id === pull.id && p.state === "open");
+  if (!listed) return;
+  const own = listed.reasons.includes("author");
+  justMerged.set(pull.id, { pull: own ? { ...listed, state: "merged", mergedAt: new Date().toISOString() } : null, at: Date.now() });
+  queryClient.setQueryData(keys.lists, withJustMerged(lists), { updatedAt: queryClient.getQueryState(keys.lists)?.dataUpdatedAt });
+}
+
 /** The sidebar row of `pull` with its CI as just read, so it needn't search again to show it. */
 function showChecksInLists(pull: PullDetail) {
+  if (pull.state === "merged") showMergedInLists(pull);
   const lists = queryClient.getQueryData<PullLists>(keys.lists);
   const sections = ["mine", "reviewRequested", "involved", "added"] as const;
   const changed = (p: PullSummary) => p.id === pull.id && p.checks !== pull.checkState;
@@ -404,15 +446,17 @@ export function useRerun(pull: PullDetail) {
 export function useMerge(pull: PullDetail) {
   return useChange(
     pull,
-    ({ method, message, bypass }: { method: MergeMethod; message: MergeMessage | null; bypass: boolean }) =>
-      pull.stack
+    async ({ method, message, bypass }: { method: MergeMethod; message: MergeMessage | null; bypass: boolean }) => {
+      await (pull.stack
         ? mergeStacked(pull, method, message, bypass)
         : githubMutation("merge", {
             id: pull.id,
             method,
             head: pull.headCommit?.oid ?? "",
             ...(message && { headline: message.title, body: message.body }),
-          }),
+          }));
+      showMergedInLists({ ...pull, state: "merged" });
+    },
     (p) => ({ ...p, state: "merged" }),
   );
 }

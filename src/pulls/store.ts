@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
+import type { MergedRange } from "./lib/lists";
 import type { PullSummary } from "./types";
 
 /** How a diff is laid out: one column, or the old and new versions side by side. */
@@ -20,6 +21,9 @@ type State = {
   layout: DiffLayout;
   /** The pull request shown before a link in it was followed, to go back to. */
   previous: string | null;
+  /** How far back the Merged section goes. */
+  mergedRange: MergedRange;
+  setMergedRange: (range: MergedRange) => void;
   /** Words the sidebar's list is filtered by; not kept. */
   filter: string;
   select: (key: string | null) => void;
@@ -50,6 +54,8 @@ export const useStore = create<State>()(
       layout: "unified",
       previous: null,
       filter: "",
+      mergedRange: "today",
+      setMergedRange: (mergedRange) => set({ mergedRange }),
       select: (selected) => set({ selected, previous: null }),
       follow: (key) => set((s) => (s.selected === key ? s : { selected: key, previous: s.selected })),
       setLayout: (layout) => set({ layout }),

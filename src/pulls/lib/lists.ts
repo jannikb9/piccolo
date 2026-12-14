@@ -9,7 +9,16 @@ export const SECTIONS = [
   { key: "involved", title: "Involved", empty: "Nothing else" },
   { key: "added", title: "Added", empty: "None added" },
   { key: "prototypes", title: "Prototypes", empty: "No prototypes" },
+  { key: "merged", title: "Merged", empty: "None merged" },
 ] as const satisfies { key: ListKey | "prototypes"; title: string; empty: string }[];
+
+/** How far back the Merged section goes. */
+export type MergedRange = "today" | "week";
+
+/** When the Merged section's `range` starts: today's midnight, or the one seven days before. */
+export function mergedSince(range: MergedRange, now = new Date()) {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - (range === "week" ? 7 : 0)).getTime();
+}
 
 const LISTS: ListKey[] = ["mine", "reviewRequested", "involved"];
 
@@ -20,15 +29,19 @@ export const isPrototype = (p: PullSummary) => p.labels.some((l) => l.name.toLow
  * The lists as shown: filtered, without dismissed pull requests, which are listed apart. Pull
  * requests added by hand are under Added while no other list has them, dismissed or not, labelled
  * prototype or not; an open one of the viewer's is with theirs, as GitHub's search lists it a
- * little later (one just opened from a local pull request).
+ * little later (one just opened from a local pull request). Merged lists the viewer's merged since
+ * `since` (ms), last merged first; one merged is in no other list, which may not know yet.
  */
-export function arrangePulls(lists: PullLists, filter: string, dismissed: Record<string, true>) {
-  const ids = new Set(LISTS.flatMap((key) => lists[key]).map((p) => p.id));
+export function arrangePulls(lists: PullLists, filter: string, dismissed: Record<string, true>, since = 0) {
+  const merged = lists.merged ?? [];
+  const mergedIds = new Set(merged.map((p) => p.id));
+  const open = (pulls: PullSummary[]) => pulls.filter((p) => !mergedIds.has(p.id));
+  const ids = new Set([...LISTS.flatMap((key) => lists[key]), ...merged].map((p) => p.id));
   const notListed = (lists.added ?? []).filter((p) => !ids.has(p.id));
   const isOwn = (p: PullSummary) => p.state === "open" && p.reasons.includes("author");
   const own = notListed.filter(isOwn);
-  const mine = own.length ? [...own, ...lists.mine].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : lists.mine;
-  const shown = { ...lists, mine };
+  const mine = (own.length ? [...own, ...lists.mine].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : lists.mine).filter((p) => !mergedIds.has(p.id));
+  const shown = { ...lists, mine, reviewRequested: open(lists.reviewRequested), involved: open(lists.involved) };
   const all = LISTS.flatMap((key) => shown[key]);
   const listed = (pulls: PullSummary[]) => filterPulls(pulls, filter).filter((p) => !dismissed[p.id]);
   const sections = SECTIONS.map((section) => ({
@@ -38,7 +51,9 @@ export function arrangePulls(lists: PullLists, filter: string, dismissed: Record
         ? groupStacks(listed(all.filter(isPrototype)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
         : section.key === "added"
           ? groupStacks(filterPulls(notListed.filter((p) => !isOwn(p)), filter))
-          : groupStacks(listed(shown[section.key].filter((p) => !isPrototype(p)))),
+          : section.key === "merged"
+            ? filterPulls(merged.filter((p) => Date.parse(p.mergedAt ?? p.updatedAt) >= since), filter)
+            : groupStacks(listed(shown[section.key].filter((p) => !isPrototype(p)))),
   }));
   return { sections, dismissed: filterPulls(all, filter).filter((p) => dismissed[p.id]) };
 }
@@ -49,7 +64,7 @@ export function arrangePulls(lists: PullLists, filter: string, dismissed: Record
  * and once merged or closed they leave the sidebar with it instead of falling back to Added.
  */
 export function addedElsewhere(lists: PullLists): string[] {
-  const listed = new Set(LISTS.flatMap((key) => lists[key]).map((p) => `${p.repo}#${p.number}`));
+  const listed = new Set([...LISTS.flatMap((key) => lists[key]), ...(lists.merged ?? [])].map((p) => `${p.repo}#${p.number}`));
   return lists.added.map((p) => `${p.repo}#${p.number}`).filter((key) => listed.has(key));
 }
 

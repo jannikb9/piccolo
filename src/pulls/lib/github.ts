@@ -34,7 +34,7 @@ const ACTOR = "login avatarUrl(size: 64) __typename";
 
 const LIST_FIELDS = `
   fragment ListFields on PullRequest {
-    id number title url isDraft state createdAt updatedAt headRefName
+    id number title url isDraft state createdAt updatedAt mergedAt headRefName
     repository { nameWithOwner }
     author { ${ACTOR} }
     reviewDecision totalCommentsCount
@@ -72,6 +72,7 @@ type RawListPull = {
   state?: string;
   createdAt: string;
   updatedAt: string;
+  mergedAt?: string | null;
   headRefName: string;
   repository: { nameWithOwner: string };
   author: RawActor;
@@ -104,6 +105,7 @@ function toSummary(raw: RawListPull, reasons: Reason[]): PullSummary {
     author: toActor(raw.author),
     createdAt: raw.createdAt,
     updatedAt: raw.updatedAt,
+    mergedAt: raw.mergedAt ?? null,
     checks: lower<RollupState>(raw.commits.nodes[0]?.commit.statusCheckRollup?.state),
     reviewDecision: lower<ReviewDecision>(raw.reviewDecision),
     comments: raw.totalCommentsCount ?? 0,
@@ -119,19 +121,37 @@ function toSummary(raw: RawListPull, reasons: Reason[]): PullSummary {
   };
 }
 
+/** How far back the Merged section goes: its "Last week". */
+export const MERGED_DAYS = 7;
+
+/** The viewer's pull requests merged since `since` (a date, which GitHub's search takes in UTC). */
+const mergedSearch = (since: string) => `${LIST_FIELDS}
+query { search(query: "is:pr is:merged archived:false author:@me merged:>=${since} sort:updated-desc", type: ISSUE, first: 100) { nodes { ...ListFields } } }`;
+
 /**
- * The viewer's open pull requests, the open ones that involve them, and the ones added by hand
- * (`added`, as "owner/repo#number"). Added ones that can't be fetched are left out for now.
+ * The viewer's open pull requests, the open ones that involve them, the ones added by hand
+ * (`added`, as "owner/repo#number"), and theirs merged lately. Added ones that can't be fetched
+ * are left out for now.
  */
 export async function fetchPullLists(added: string[] = []): Promise<PullLists> {
-  const [viewer, addedRaw, ...results] = await Promise.all([
+  // A day more, as the search's dates are UTC's: the Merged section counts back from now.
+  const since = new Date(Date.now() - (MERGED_DAYS + 1) * 86_400_000).toISOString().slice(0, 10);
+  const [viewer, addedRaw, merged, ...results] = await Promise.all([
     githubQuery<{ viewer: { login: string } }>("query { viewer { login } }"),
     added.length ? fetchRawPulls(added).catch(() => []) : Promise.resolve([]),
+    githubQuery<{ search: { nodes: (RawListPull | Record<string, never>)[] } }>(mergedSearch(since)),
     ...Object.values(SEARCHES).map((q) => githubQuery<{ search: { nodes: RawListPull[] } }>(searchQuery(q))),
   ]);
   const data: ListResponse = { viewer: viewer.viewer } as ListResponse;
   Object.keys(SEARCHES).forEach((alias, i) => (data[alias] = results[i].search));
-  return { ...groupPullLists(data), added: addedRaw.map((raw) => summaryFor(raw, viewer.viewer.login)) };
+  return {
+    ...groupPullLists(data),
+    added: addedRaw.map((raw) => summaryFor(raw, viewer.viewer.login)),
+    merged: merged.search.nodes
+      .filter((n): n is RawListPull => "id" in n)
+      .map((raw) => toSummary(raw, ["author"]))
+      .sort((a, b) => (b.mergedAt ?? "").localeCompare(a.mergedAt ?? "")),
+  };
 }
 
 /** A pull request found or added by hand: "author" is the only reason it can know. */
@@ -328,7 +348,7 @@ export function groupPullLists(data: ListResponse): PullLists {
   const asked = (p: PullSummary) => p.reasons.includes("review-requested");
   const reviewRequested = all.filter((p) => !p.reasons.includes("author") && asked(p)).sort(byUpdate);
   const involved = all.filter((p) => !p.reasons.includes("author") && !asked(p)).sort(byUpdate);
-  return { viewer: data.viewer.login, mine, reviewRequested, involved, added: [] };
+  return { viewer: data.viewer.login, mine, reviewRequested, involved, added: [], merged: [] };
 }
 
 // Who reacted would cost GitHub 50 times as much to answer: only how many.

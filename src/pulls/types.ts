@@ -50,6 +50,8 @@ export type PullSummary = {
   author: Actor | null;
   createdAt: string;
   updatedAt: string;
+  /** When it was merged, if it was. */
+  mergedAt: string | null;
   checks: RollupState | null;
   reviewDecision: ReviewDecision | null;
   comments: number;
@@ -100,6 +102,8 @@ export type PullLists = {
   involved: PullSummary[];
   /** Added to the sidebar by hand, newest first, open or not. */
   added: PullSummary[];
+  /** The viewer's merged in the last `MERGED_DAYS` days, last merged first. */
+  merged: PullSummary[];
 };
 
 export type CheckStatus = "success" | "failure" | "pending" | "skipped" | "neutral" | "cancelled";

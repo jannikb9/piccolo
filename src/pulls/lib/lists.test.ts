@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { PullLists, PullSummary } from "../types";
-import { addedElsewhere, arrangePulls, groupStacks } from "./lists";
+import { addedElsewhere, arrangePulls, groupStacks, mergedSince } from "./lists";
 
 const pull = (id: string, title = id, labels: string[] = [], updatedAt = "2026-01-01"): PullSummary =>
   ({ id, repo: "o/r", number: 1, title, author: null, labels: labels.map((name) => ({ name, color: "fff" })), reasons: ["author"], updatedAt }) as unknown as PullSummary;
 
 describe("arrangePulls", () => {
   it("lists dismissed pull requests apart, filtered like the rest", () => {
-    const lists: PullLists = { viewer: "me", mine: [pull("a", "Fix login"), pull("b", "Old thing")], reviewRequested: [pull("c")], involved: [], added: [] };
+    const lists: PullLists = { viewer: "me", mine: [pull("a", "Fix login"), pull("b", "Old thing")], reviewRequested: [pull("c")], involved: [], added: [], merged: [] };
     const { sections, dismissed } = arrangePulls(lists, "", { b: true, c: true });
-    expect(sections.map((s) => s.pulls.map((p) => p.id))).toEqual([["a"], [], [], [], []]);
+    expect(sections.map((s) => s.pulls.map((p) => p.id))).toEqual([["a"], [], [], [], [], []]);
     expect(dismissed.map((p) => p.id)).toEqual(["b", "c"]);
     expect(arrangePulls(lists, "old", { b: true }).dismissed.map((p) => p.id)).toEqual(["b"]);
     expect(arrangePulls(lists, "login", { b: true }).dismissed).toEqual([]);
@@ -22,6 +22,7 @@ describe("arrangePulls", () => {
       reviewRequested: [pull("c", "c", ["prototype"], "2026-01-03")],
       involved: [pull("d", "d", ["prototypes"])],
       added: [],
+      merged: [],
     };
     const { sections } = arrangePulls(lists, "", {});
     expect(Object.fromEntries(sections.map((s) => [s.key, s.pulls.map((p) => p.id)]))).toEqual({
@@ -30,8 +31,9 @@ describe("arrangePulls", () => {
       involved: ["d"],
       added: [],
       prototypes: ["c", "b"],
+      merged: [],
     });
-    expect(arrangePulls(lists, "", { c: true }).sections.at(-1)!.pulls.map((p) => p.id)).toEqual(["b"]);
+    expect(arrangePulls(lists, "", { c: true }).sections.find((s) => s.key === "prototypes")!.pulls.map((p) => p.id)).toEqual(["b"]);
   });
 
   it("lists pull requests added by hand under Added, unless another list has them", () => {
@@ -41,6 +43,7 @@ describe("arrangePulls", () => {
       reviewRequested: [],
       involved: [],
       added: [pull("a"), pull("x", "Old fix", ["prototype"]), pull("y", "Other")],
+      merged: [],
     };
     const added = (filter: string, dismissed: Record<string, true> = {}) =>
       arrangePulls(lists, filter, dismissed).sections.find((s) => s.key === "added")!.pulls.map((p) => p.id);
@@ -58,18 +61,39 @@ describe("arrangePulls", () => {
       reviewRequested: [],
       involved: [],
       added: [own("new", "2026-01-03"), own("merged", "2026-01-04", "merged"), { ...own("theirs", "2026-01-05"), reasons: [] }],
+      merged: [],
     };
     const ids = (key: string) => arrangePulls(lists, "", {}).sections.find((s) => s.key === key)!.pulls.map((p) => p.id);
     expect(ids("mine")).toEqual(["new", "a"]);
     expect(ids("added")).toEqual(["merged", "theirs"]);
+  });
+
+  it("lists the viewer's merged pull requests since the range's start under Merged, and in no other list", () => {
+    const merged = (id: string, mergedAt: string) => ({ ...pull(id), state: "merged", mergedAt }) as PullSummary;
+    const lists: PullLists = {
+      viewer: "me",
+      // GitHub's search still has "b" open.
+      mine: [pull("a"), pull("b")],
+      reviewRequested: [],
+      involved: [],
+      added: [],
+      merged: [merged("b", "2026-12-14T09:00:00"), merged("c", "2026-12-13T18:00:00"), merged("d", "2026-12-01T12:00:00")],
+    };
+    const now = new Date("2026-12-14T15:00:00");
+    const ids = (range: "today" | "week", key: string) =>
+      arrangePulls(lists, "", {}, mergedSince(range, now)).sections.find((s) => s.key === key)!.pulls.map((p) => p.id);
+    expect(ids("today", "merged")).toEqual(["b"]);
+    expect(ids("week", "merged")).toEqual(["b", "c"]);
+    expect(ids("today", "mine")).toEqual(["a"]);
   });
 });
 
 describe("addedElsewhere", () => {
   it("finds the added pull requests another list has now", () => {
     const at = (id: string, number: number) => ({ ...pull(id), number });
-    const lists: PullLists = { viewer: "me", mine: [at("a", 1)], reviewRequested: [], involved: [at("b", 2)], added: [at("a", 1), at("b", 2), at("c", 3)] };
-    expect(addedElsewhere(lists)).toEqual(["o/r#1", "o/r#2"]);
+    const lists: PullLists = { viewer: "me", mine: [at("a", 1)], reviewRequested: [], involved: [at("b", 2)], added: [at("a", 1), at("b", 2), at("c", 3)], merged: [at("d", 4)] };
+    lists.added.push(at("d", 4));
+    expect(addedElsewhere(lists)).toEqual(["o/r#1", "o/r#2", "o/r#4"]);
   });
 });
 
