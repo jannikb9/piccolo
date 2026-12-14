@@ -133,9 +133,12 @@ function withJustMerged(lists: PullLists): PullLists {
   };
 }
 
+/** How long a pull request seen merged reads Merged where it's listed, before it leaves that list. */
+const MERGED_HOLD_MS = 500;
+
 /**
- * `pull` was merged: it leaves the open lists at once, and one of the viewer's is listed under
- * Merged (flying there), though GitHub's search knows only a little later.
+ * `pull` was merged: its row reads Merged for a moment, then it leaves the open lists, and one of
+ * the viewer's is listed under Merged (moving there), though GitHub's search knows only a little later.
  */
 function showMergedInLists(pull: PullDetail) {
   const lists = queryClient.getQueryData<PullLists>(keys.lists);
@@ -144,9 +147,18 @@ function showMergedInLists(pull: PullDetail) {
   // Listed open: merged since the lists were read (not one added by hand that was merged long ago).
   const listed = sections.flatMap((s) => lists[s]).find((p) => p.id === pull.id && p.state === "open");
   if (!listed) return;
-  const own = listed.reasons.includes("author");
-  justMerged.set(pull.id, { pull: own ? { ...listed, state: "merged", mergedAt: new Date().toISOString() } : null, at: Date.now() });
-  queryClient.setQueryData(keys.lists, withJustMerged(lists), { updatedAt: queryClient.getQueryState(keys.lists)?.dataUpdatedAt });
+  const merged: PullSummary = { ...listed, state: "merged", mergedAt: new Date().toISOString() };
+  const updated = { ...lists };
+  for (const s of sections) updated[s] = lists[s].map((p) => (p.id === pull.id ? merged : p));
+  // The rest of the lists is as old as it was: coming back to Piccolo still refreshes them.
+  const setLists = (data: PullLists) => queryClient.setQueryData(keys.lists, data, { updatedAt: queryClient.getQueryState(keys.lists)?.dataUpdatedAt });
+  setLists(updated);
+  setTimeout(() => {
+    const now = queryClient.getQueryData<PullLists>(keys.lists);
+    if (!now) return;
+    justMerged.set(pull.id, { pull: listed.reasons.includes("author") ? merged : null, at: Date.now() });
+    setLists(withJustMerged(now));
+  }, MERGED_HOLD_MS);
 }
 
 /** The sidebar row of `pull` with its CI as just read, so it needn't search again to show it. */

@@ -120,7 +120,7 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
  * description. GitHub's is shown from then on, as it's listed with the GitHub ones.
  */
 function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry }) {
-  // It reads Draft here and in the sidebar, then flies over to Your pull requests, opening there.
+  // It reads Draft here and in the sidebar, then moves over to Your pull requests, opening there.
   const create = useCreateGithubPull((id, url) => {
     const [, slug, number] = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url) ?? [];
     if (slug) void moveToGithub(id, `${slug}#${number}`, true);

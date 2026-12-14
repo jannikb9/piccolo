@@ -1,9 +1,9 @@
 import { QueryClientProvider, useQueries } from "@tanstack/react-query";
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { api } from "../lib/api";
-import { flyRow } from "../lib/flight";
+import { motionRow, successors } from "../lib/listMotion";
 import { queryClient, useSessions, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry, type WorktreeState } from "../lib/queries";
 import { listOpenedPull, usePullLists } from "../pulls/lib/queries";
 import { cn, timeAgo } from "../lib/utils";
@@ -32,7 +32,7 @@ type Move = { to: string; draft: boolean };
 
 /**
  * Local pull requests moving to GitHub, by id. They stay listed, closed or not, until the GitHub
- * one is (or for `MOVE_MS`), so one row takes over from the other, flying there (`LocalRow`).
+ * one is (or for `MOVE_MS`), so one row takes over from the other, moving there (`useListMotion`).
  */
 const useMoves = create<{ moves: Record<number, Move>; start: (id: number, move: Move) => void }>((set) => ({
   moves: {},
@@ -48,7 +48,7 @@ export const useMovingAsDraft = (id: number) => useMoves((s) => !!s.moves[id]?.d
 /**
  * The local pull request `id` became the GitHub one `to` ("owner/repo#number"). It stays listed
  * (reading Draft, if `draft`, for a moment first) until the GitHub one is, fetched by itself, and
- * flies there; the GitHub one opens in its place if it was open.
+ * moves there; the GitHub one opens in its place if it was open.
  */
 export async function moveToGithub(id: number, to: string, draft: boolean) {
   useMoves.getState().start(id, { to, draft });
@@ -137,12 +137,6 @@ export function useLocalItems(filter = "") {
 }
 
 /**
- * Where each local row that leaves goes: the GitHub pull request it became, when that's listed.
- * Written as the section renders, read as a row leaves (`LocalRow`).
- */
-const departures = new Map<number, string>();
-
-/**
  * A local pull request's branch got a pull request on GitHub: it's listed with the GitHub ones from
  * then on, and the local one is closed, so it stays out of the local ones whatever becomes of the
  * GitHub one. One the lists don't have yet is added to them, and stays listed here until they do.
@@ -187,13 +181,14 @@ function Local() {
   const select = usePullsStore((s) => s.select);
   const { loading, items, entries, targets, merged, listed } = useLocalItems(filter);
   useAdoptGithubPulls(entries, targets, merged, listed);
-  departures.clear();
-  for (const [id, to] of targets) if (listed.has(to)) departures.set(id, to);
+  // A local row that leaves for its GitHub pull request, once that's listed, moves to its row.
+  successors.clear();
+  for (const [id, to] of targets) if (listed.has(to)) successors.set(localKey(id), to);
   if (loading) return null;
   return (
     <Section title="Local" count={items.length} unread={false} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)}>
       {items.length === 0 ? (
-        <p className="px-2 pb-1 text-[12px] text-fg-faint">
+        <p data-motion="empty:local" className="px-2 pb-1 text-[12px] text-fg-faint">
           {filter ? (
             "No matches"
           ) : (
@@ -215,21 +210,12 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
   const { local, repo, worktree, state } = item;
   // Only running sessions, as on a worktree's row; the branch row lists the rest.
   const agents = [...new Set(useSessions(worktree).filter((s) => s.running).map((s) => s.agent))];
-  const row = useRef<HTMLButtonElement>(null);
   const draft = useMovingAsDraft(local.id);
-  // Leaving for its GitHub pull request, it flies there.
-  useLayoutEffect(() => {
-    const el = row.current;
-    return () => {
-      const to = departures.get(local.id);
-      if (el && to) flyRow(el, to);
-    };
-  }, [local.id]);
   return (
     <button
-      ref={row}
       type="button"
       data-pull={localKey(local.id)}
+      {...motionRow(localKey(local.id))}
       onClick={onSelect}
       className={cn(
         "relative mb-px flex w-full flex-col gap-1 rounded-lg py-2 pr-2 pl-7 text-left",

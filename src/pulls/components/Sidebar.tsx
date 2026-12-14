@@ -19,8 +19,8 @@ import {
   UserRound,
   X,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { flyRow } from "../../lib/flight";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { motionRow, useListMotion } from "../../lib/listMotion";
 import { queryClient, removePull, usePullLists } from "../lib/queries";
 import { cn, repoName, timeAgo } from "../lib/utils";
 import { isUnread, pullKey, useStore } from "../store";
@@ -69,7 +69,8 @@ export function PullList({ local }: { local?: ReactNode }) {
   const since = mergedSince(mergedRange);
   const arranged = useMemo(() => (lists.data ? arrangePulls(lists.data, filter, dismissedIds, since) : null), [lists.data, filter, dismissedIds, since]);
   const loaded = !!lists.data;
-  mergedKeys = new Set(arranged?.sections.find((s) => s.key === "merged")?.pulls.map(pullKey));
+  const list = useRef<HTMLDivElement>(null);
+  useListMotion(list);
 
   // The selected pull request stays in view, also when the app opens on one further down.
   useEffect(() => {
@@ -91,7 +92,8 @@ export function PullList({ local }: { local?: ReactNode }) {
           />
         </label>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      {/* Rows slide to where they're listed now; another filter or range shows at once. */}
+      <div ref={list} data-motion-view={`${filter}\n${mergedRange}`} className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {local}
         {lists.isPending ? (
           <ListSkeleton />
@@ -113,7 +115,7 @@ export function PullList({ local }: { local?: ReactNode }) {
                   aside={key === "merged" && !collapsed[key] && <RangeSwitch value={mergedRange} onChange={setMergedRange} />}
                 >
                   {pulls.length === 0 ? (
-                    <p className="px-2 pb-1 text-[12px] text-fg-faint">
+                    <p data-motion={`empty:${key}`} className="px-2 pb-1 text-[12px] text-fg-faint">
                       {filter ? "No matches" : key === "merged" ? (mergedRange === "today" ? "None merged today" : "None merged this week") : empty}
                     </p>
                   ) : key === "merged" ? (
@@ -136,7 +138,6 @@ export function PullList({ local }: { local?: ReactNode }) {
                             : { label: "Dismiss: hide it from the list", icon: <EyeOff size={12} />, run: () => dismiss(p.id) }
                         }
                         faded={key === "added" && p.state !== "open"}
-                        flies
                       />
                     ))
                   )}
@@ -192,8 +193,8 @@ export function Section({
   children: ReactNode;
 }) {
   return (
-    <section className="mt-2">
-      <div className="flex items-center">
+    <section className="mt-2" data-collapsed={collapsed || undefined}>
+      <div data-motion={`section:${title}`} className="flex items-center">
         <button
           type="button"
           onClick={onToggle}
@@ -201,7 +202,9 @@ export function Section({
         >
           <ChevronRight size={12} className={cn("-ml-1 text-fg-faint transition-transform", !collapsed && "rotate-90")} />
           {title}
-          <span className="tabular rounded-full bg-bg-active px-1.5 text-[11px] leading-[18px] font-medium text-fg-muted">{count}</span>
+          <span data-motion-count className="tabular rounded-full bg-bg-active px-1.5 text-[11px] leading-[18px] font-medium text-fg-muted">
+            {count}
+          </span>
           {unread && collapsed && <span className="size-1.5 rounded-full bg-news" />}
         </button>
         {aside}
@@ -235,12 +238,6 @@ function RangeSwitch({ value, onChange }: { value: MergedRange; onChange: (range
     </div>
   );
 }
-
-/**
- * The pull requests the Merged section lists, as the sidebar last rendered: one leaving another
- * list for it flies there (`PullRow`).
- */
-let mergedKeys = new Set<string>();
 
 function ListSkeleton() {
   return (
@@ -281,7 +278,6 @@ function PullRow({
   onSelect,
   action,
   faded,
-  flies,
 }: {
   pull: PullSummary;
   joined: Joined;
@@ -292,22 +288,12 @@ function PullRow({
   /** A button that shows on hover, in place of the unread dot. */
   action?: RowAction;
   faded?: boolean;
-  /** Merged, it flies to its row under Merged as it leaves. */
-  flies?: boolean;
 }) {
   const reason = pull.reasons.map((r) => REASONS[r]).find(Boolean);
   const key = pullKey(pull);
-  const row = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const el = row.current;
-    return () => {
-      if (flies && el && mergedKeys.has(key)) flyRow(el, key);
-    };
-  }, [flies, key]);
   return (
-    <div className="group/row relative">
+    <div className="group/row relative" {...motionRow(key)}>
       <button
-        ref={row}
         type="button"
         data-pull={key}
         onClick={onSelect}
