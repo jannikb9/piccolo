@@ -209,7 +209,8 @@ export type PullDetail = {
   deletions: number;
   changedFiles: number;
   commitCount: number;
-  headCommit: { oid: string; date: string } | null;
+  /** The branch's latest commit: when it was made, and when it was pushed (often later), if known. */
+  headCommit: { oid: string; date: string; pushedAt: string | null } | null;
   reviewDecision: ReviewDecision | null;
   mergeable: "mergeable" | "conflicting" | "unknown";
   mergeState: MergeState;

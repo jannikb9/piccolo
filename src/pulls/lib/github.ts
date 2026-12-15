@@ -381,6 +381,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       reviewThreads(first: 100) { nodes { id isResolved isOutdated viewerCanResolve viewerCanUnresolve path line originalStartLine diffSide hunk: comments(first: 1) { nodes { diffHunk } } comments(first: 50) { nodes { ${COMMENT} } } } }
       commits(last: 1) { nodes { commit {
         oid committedDate
+        checkSuites(first: 1) { nodes { createdAt } }
         deployments(first: 50) { nodes { environment state createdAt latestStatus { environmentUrl logUrl state } } }
         statusCheckRollup { state contexts(first: 100) { nodes {
           __typename
@@ -482,6 +483,7 @@ export type RawDetail = {
       commit: {
         oid: string;
         committedDate: string;
+        checkSuites: { nodes: { createdAt: string }[] } | null;
         deployments: { nodes: RawDeployment[] };
         statusCheckRollup: { state: string; contexts: { nodes: RawContext[] } } | null;
       };
@@ -672,7 +674,8 @@ export function toDetail(raw: RawDetail, viewer: PullDetail["viewer"]): PullDeta
     deletions: raw.deletions,
     changedFiles: raw.changedFiles,
     commitCount: raw.allCommits.totalCount,
-    headCommit: commit ? { oid: commit.oid, date: commit.committedDate } : null,
+    // GitHub no longer says when a commit was pushed, but creates its first check suite right then.
+    headCommit: commit ? { oid: commit.oid, date: commit.committedDate, pushedAt: commit.checkSuites?.nodes[0]?.createdAt ?? null } : null,
     reviewDecision: lower<ReviewDecision>(raw.reviewDecision),
     mergeable: (lower(raw.mergeable) ?? "unknown") as PullDetail["mergeable"],
     mergeState: lower<MergeState>(raw.mergeStateStatus) ?? "unknown",

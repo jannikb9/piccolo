@@ -391,7 +391,11 @@ function Title({ pull }: { pull: PullDetail }) {
         </span>
         <span className="tabular">
 {plural(pull.commitCount, "commit")}</span>
-        {pull.headCommit && <span className="text-fg-faint">last push {ago(pull.headCommit.date)}</span>}
+        {pull.headCommit && (
+          <span className="text-fg-faint">
+            {pull.headCommit.pushedAt ? `last push ${ago(pull.headCommit.pushedAt)}` : `last commit ${ago(pull.headCommit.date)}`}
+          </span>
+        )}
         {pull.stack && (
           <Tooltip label="Show the stack">
             <button type="button" onClick={() => scrollToSection("stack")} className="flex items-center gap-1 rounded px-1 hover:bg-bg-hover hover:text-fg">

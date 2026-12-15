@@ -37,7 +37,7 @@ const pull = (layers: StackLayer[] | null, more: Partial<PullDetail> = {}): Pull
     number: 3,
     state: "open",
     draft: false,
-    headCommit: { oid: "a".repeat(40), date: "" },
+    headCommit: { oid: "a".repeat(40), date: "", pushedAt: null },
     mergeMethods: ["SQUASH"],
     checks: [passed],
     mergeState: "clean",
