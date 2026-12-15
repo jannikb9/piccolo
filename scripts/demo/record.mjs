@@ -1,32 +1,38 @@
 #!/usr/bin/env node
-// Records the README demo: `pnpm demo` → docs/Piccolo.Demo.mp4.
+// Records the README demo: `pnpm demo` → docs/Piccolo.Demo.mp4, and a still of it, docs/review.png.
 //
-// The browser build's demo mode (src/demo) stands in for the agents; this script plays the
-// reviewer with a real mouse and keyboard, captures the page at 2x, then adds captions and
-// fast-forwards the routine parts. The whole window stays in view: highlights point things out. Edit the scenes below to change the story's pacing, and
-// src/demo/story.ts to change its code and comments.
+// The browser build's demo mode (src/demo) stands in for Claude and GitHub; this script plays the
+// reviewer with a real mouse and keyboard and captures the page at 2x. The video is then drawn
+// frame by frame (scripts/demo/compose.mjs): an opening card, Claude Code saying it opened the
+// pull request, the recording as a window under a headline, and a closing card, with a short
+// score (scripts/demo/score.mjs). The whole window stays in view: outlines point things out. Edit
+// the scenes below to change the story's pacing, and src/demo/story.ts to change its code and
+// comments.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { createServer } from "vite";
+import { compositorPage, OUT, STAGE } from "./compose.mjs";
+import { score } from "./score.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const OUT_FILE = path.join(ROOT, "docs/Piccolo.Demo.mp4");
+/** A still of the review, for the README: the comment on the diff and Claude's answer. */
+const STILL_FILE = path.join(ROOT, "docs/review.png");
 /**
- * The page, in CSS pixels; it's captured at twice that. Small, so the app is large enough in the
- * video to read at the README's width; src/demo narrows its panels so the toolbar keeps its labels.
+ * The page, in CSS pixels; it's captured at twice that. Small, so the app is large in the video,
+ * and shaped like the stage it's shown on.
  */
-const VIEW = { width: 1280, height: 800 };
+const VIEW = { width: 1200, height: (1200 * STAGE.h) / STAGE.w };
 const SCALE = 2;
-/** The video. Same aspect ratio as the page. */
-const OUT = { width: 1920, height: 1200, fps: 30 };
-
-/** A point on the page, as fractions of its size. */
-const at = (fx, fy) => ({ x: VIEW.width * fx, y: VIEW.height * fy });
-/** Beside the diff, out of the way of what happens in it. */
-const aside = () => ({ x: VIEW.width - 90, y: VIEW.height * 0.78 });
+/** How long the cards before and after the recording take, in seconds. */
+const INTRO = 1.9;
+const TERMINAL = 2.7;
+const OUTRO = 2.8;
+/** The steps the progress marks at the top right count through. */
+const STEPS = ["Open", "Review", "Fix", "Ship"];
 
 const now = () => Date.now() / 1000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -46,16 +52,14 @@ await server.listen();
 // Headless Chromium captures at 1x unless the device scale is forced.
 const browser = await chromium.launch({ args: [`--force-device-scale-factor=${SCALE}`] });
 const context = await browser.newContext({ viewport: VIEW, deviceScaleFactor: SCALE, colorScheme: "dark" });
-// The reviewer copies a prompt in the app and pastes it into the demo's terminal.
-await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "http://localhost:1431" });
 const page = await context.newPage();
 page.on("pageerror", (error) => console.error("Page error:", error.message));
 await page.goto("http://localhost:1431/?demo");
-await page.waitForFunction(() => window.demo && document.querySelector("[data-file-path]"));
+await page.waitForFunction(() => window.demo && document.querySelector("[data-file-path], h1"));
 await page.evaluate(() => document.fonts.ready);
-let mouse = at(0.54, 0.57);
+let mouse = { x: VIEW.width * 0.62, y: VIEW.height * 0.72 };
 await page.mouse.move(mouse.x, mouse.y);
-await sleep(800);
+await sleep(1200);
 
 const frames = [];
 const writes = [];
@@ -68,13 +72,15 @@ cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
 });
 await cdp.send("Page.startScreencast", { format: "jpeg", quality: 95, maxWidth: VIEW.width * SCALE, maxHeight: VIEW.height * SCALE });
 
-/** Captions, timed like the frames. */
-const captions = [];
-
-/** How fast the video plays from here on: marketing time, fast-forwarding the routine parts. */
+// What the video shows besides the page, timed like the frames.
+/** The headline, and which of STEPS it belongs to. */
+const titles = [];
+/** How fast the video plays from here on, to fast-forward the routine parts. */
 const paces = [];
+/** When the reviewer clicked, for the score. */
+const clicks = [];
 
-const caption = (text) => captions.push({ t: now(), text });
+const title = (text, step) => titles.push({ t: now(), text, step: STEPS.indexOf(step) });
 const pace = (rate) => paces.push({ t: now(), rate });
 
 async function box(target) {
@@ -92,7 +98,7 @@ async function moveTo(target, { ms, offset = { x: 0.5, y: 0.5 } } = {}) {
   }
   const from = mouse;
   const distance = Math.hypot(to.x - from.x, to.y - from.y);
-  const duration = ms ?? clamp(200 + distance * 0.3, 220, 500);
+  const duration = ms ?? clamp(240 + distance * 0.5, 280, 600);
   // A slight arc, like a hand moving a mouse.
   const bend = { x: -(to.y - from.y) * 0.08, y: (to.x - from.x) * 0.08 };
   const start = performance.now();
@@ -109,52 +115,46 @@ async function moveTo(target, { ms, offset = { x: 0.5, y: 0.5 } } = {}) {
 
 async function click(target, options) {
   await moveTo(target, options);
-  await sleep(70);
+  await sleep(90);
+  clicks.push(now());
   await page.mouse.down();
-  await sleep(60);
+  await sleep(70);
   await page.mouse.up();
   await sleep(60);
 }
 
-/**
- * Outlines `target` (a locator or a box) for `ms`, so the viewer sees what's about to change.
- */
-async function highlight(target, ms = 1300) {
+/** Outlines `target` (a locator or a box) for `ms`: what's about to be used, or, with `warn`, what's wrong. */
+async function highlight(target, ms = 1300, warn = false) {
   const b = typeof target.boundingBox === "function" ? await box(target) : target;
-  await page.evaluate(({ b, ms }) => window.demoHighlight(b, ms), { b, ms });
+  await page.evaluate(({ b, ms, warn }) => window.demoHighlight(b, ms, warn), { b, ms, warn });
 }
 
 /**
- * A click the viewer should notice: at normal speed, after a beat of hovering. If `outline`, the
- * target is outlined as the pointer travels to it, and the outline fades while the pointer rests
- * on it: the click can resize the target (Request changes loses its count), and the outline
- * doesn't follow.
+ * A click the viewer should notice: after a beat of hovering. If `outline`, the target is outlined
+ * as the pointer travels to it, and the outline fades while the pointer rests on it: a click can
+ * resize its target (Request changes loses its count), and the outline doesn't follow.
  */
 async function press(target, { outline = false } = {}) {
-  const rate = paces.at(-1)?.rate ?? 1;
-  pace(1);
   if (outline) {
     await highlight(target, 5000);
-    await sleep(400);
+    await sleep(300);
   }
   await moveTo(target);
   if (outline) await page.evaluate(() => window.demoUnhighlight());
-  await sleep(300);
+  await sleep(220);
   await click(target);
-  await sleep(350);
-  pace(rate);
+  await sleep(240);
 }
 
 async function type(text) {
   for (const char of text) {
     await page.keyboard.type(char);
-    // Fast-forwarded, like the rest.
-    await sleep(char === " " ? 18 + random() * 14 : 8 + random() * 12);
+    await sleep(char === " " ? 24 + random() * 18 : 9 + random() * 16);
   }
 }
 
-/** Scrolls the diff by `dy` pixels, smoothly; the pointer has to be over it. */
-async function scrollDiff(dy, ms = 700) {
+/** Scrolls what's under the pointer by `dy` pixels, smoothly. */
+async function scroll(dy, ms = 700) {
   const steps = Math.max(1, Math.round(ms / 16));
   let done = 0;
   for (let i = 1; i <= steps; i++) {
@@ -163,168 +163,127 @@ async function scrollDiff(dy, ms = 700) {
     done = target;
     await sleep(16);
   }
-  await sleep(60);
+  await sleep(120);
 }
 
-/** The box of the first `word` in `line`'s text (CSS pixels). */
-function wordBox(line, word) {
-  return line.evaluate((el, word) => {
+/** The box of `line`'s code, without its indentation (CSS pixels). */
+function codeBox(line) {
+  return line.evaluate((el) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let started = false;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const at = node.textContent.search(new RegExp(`\\b${word}\\b`));
-      if (at === -1) continue;
-      const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + word.length);
-      const { x, y, width, height } = range.getBoundingClientRect();
-      return { x, y, width, height };
+      const text = node.textContent;
+      if (!started && text.trim()) {
+        range.setStart(node, text.length - text.trimStart().length);
+        started = true;
+      }
+      if (text.trim()) range.setEnd(node, text.trimEnd().length);
     }
-    throw new Error(`No ${word} in the line`);
-  }, word);
+    const { x, y, width, height } = range.getBoundingClientRect();
+    return { x: x - 4, y, width: width + 8, height };
+  });
 }
 
-/** Has an agent do something (see `demo` in src/demo/index.ts). */
+/** Has Claude or GitHub do something (see `demo` in src/demo/index.ts). */
 const agent = (action, ...args) => page.evaluate(([action, args]) => window.demo[action](...args), [action, args]);
 
-const fileHeader = (file) => page.locator(`[data-file-path="${file}"]`);
-const fileDiff = (file) => page.locator("diffs-container", { has: fileHeader(file) });
-const card = (text) => page.locator("div.group", { hasText: text }).first();
+const KNIGHT = "src/moves/knight.ts";
+/** The pull request's title, as in src/demo/story.ts. */
+const PULL_TITLE = "Knight moves";
+const fileDiff = page.locator("diffs-container", { has: page.locator(`[data-file-path="${KNIGHT}"]`) });
+/** A line of the knight's file, by its number after the change. */
+const line = (n) => fileDiff.locator(`[data-line="${n}"]`).first();
 
 // --- The story ------------------------------------------------------------------------------
 
 const start = now();
 try {
-  const diff = page.locator("main");
-  const header = page.locator("main header");
-  const agents = header.getByRole("button", { name: "Agents on this branch" });
-  const review = header.getByRole("button", { name: "Review", exact: true });
-  const knight = "src/moves/knight.ts";
+  pace(1.2);
+  /** The pull request's row in the sidebar, whose title the header repeats. */
+  const row = async () => {
+    const heading = await box(page.getByRole("heading", { name: PULL_TITLE }).first());
+    // The sidebar's rows slide to a new place when the list changes: wait until this one rests.
+    const title = page.getByText(PULL_TITLE, { exact: true }).first();
+    let name = await box(title);
+    for (let rests = 0; rests < 3; ) {
+      await sleep(120);
+      const next = await box(title);
+      rests = next.y === name.y ? rests + 1 : 0;
+      name = next;
+    }
+    return { x: 10, y: name.y - 9, width: heading.x - 36, height: 52 };
+  };
 
-  const pane = await box(diff);
-
-  pace(1);
-  caption("Review your agents' work like a pull request");
-  await sleep(1300);
-  pace(1.6);
-
-  // 1. Claude has added knight moves in a worktree of its own.
-  caption("Claude adds knight moves to a chess engine");
-  await moveTo(at(0.65, 0.59));
-  await sleep(1300);
-
-  // 2. ⌘-click a name to see where it's defined, outside the diff, then come back.
-  caption("⌘-click to jump to a definition");
-  await moveTo(at(0.68, 0.67), { ms: 300 });
-  const name = await wordBox(fileDiff(knight).locator('[data-line="13"]'), "square");
-  const onName = { x: name.x + name.width / 2, y: name.y + name.height * 0.6 };
-  await moveTo(onName);
-  await sleep(250);
-  pace(1);
-  await page.keyboard.down("Meta");
+  // 1. The pull request Claude just opened.
+  title("It lands in Piccolo. Nothing is pushed yet.", "Open");
+  await page.mouse.move(mouse.x + 1, mouse.y);
   await sleep(350);
-  await click(onName);
-  await page.keyboard.up("Meta");
-  const definition = page.getByRole("dialog", { name: /Where square is defined/ }).locator("[data-hit]").first();
-  await definition.waitFor();
-  pace(1.6);
-  await sleep(300);
-  await press(definition);
-  await page.locator("[data-line]", { hasText: "square(file: number, rank: number)" }).first().waitFor();
-  await moveTo({ x: pane.x + pane.width - 60, y: pane.y + pane.height - 120 }, { ms: 250 });
-  await sleep(1100);
-  await click(page.getByRole("button", { name: "Back (⌘[)" }));
+  const local = await row();
+  await highlight(local, 1300);
+  await sleep(1700);
+  await press(page.getByText("Files changed").first());
+  await line(14).waitFor();
 
-  // 3. Only Claude is on the branch, so Review offers a prompt to copy for any agent.
-  caption("Copy a review prompt for any agent");
-  await press(review, { outline: true });
-  await press(page.getByRole("menuitem", { name: /Copy prompt/ }));
-  await sleep(300);
-
-  // 4. Paste it into Codex, running in a terminal.
-  caption("Paste it into Codex");
-  await agent("openTerminal");
-  const terminal = page.locator(".demo-terminal");
+  // 2. Reading the diff, the reviewer finds a bug.
+  title("Read the diff like any pull request.", "Review");
+  await moveTo({ x: VIEW.width * 0.82, y: VIEW.height * 0.62 }, { ms: 300 });
   await sleep(500);
-  await click(terminal.locator(".demo-codex-composer"));
-  await sleep(250);
-  pace(1.2);
-  await page.keyboard.press("Meta+V");
-  await sleep(1100);
-  await page.keyboard.press("Enter");
-  await sleep(600);
-  await agent("codexSteps", 1);
-  await agent("codexJoins");
-  await sleep(700);
-  await agent("codexSteps", 1);
-  await sleep(900);
-  pace(1.6);
-
-  // 5. Back in Piccolo, Codex is on the branch, and its comments land on the lines.
-  caption("Codex joins and comments on the lines");
-  // On the sidebar, beside the terminal.
-  await click(at(0.1, 0.6));
-  await highlight(agents, 1500);
-  await moveTo(aside(), { ms: 300 });
-  await sleep(900);
-  await agent("codexSteps", 1);
-  await agent("codexComments", "own");
-  await sleep(700);
-  await agent("codexFinishes");
+  await scroll(140, 600);
   await sleep(500);
-
-  // 6. Agree with one of Codex's comments, and add a comment of your own.
-  caption("Give it a thumbs up");
-  const own = card("own pieces");
-  pace(1.2);
-  await sleep(1300);
-  pace(1.6);
-  await press(own.getByRole("button", { name: "Thumbs up" }));
-  await sleep(300);
-  caption("Add your own comments");
-  const jumps = fileDiff(knight).locator('[data-column-number="4"]').first();
-  await moveTo(jumps);
-  await click(fileDiff(knight).locator("[data-utility-button]"));
-  await type("Let's call this `KNIGHT_JUMPS`, so it reads well next to the other pieces' moves.");
-  await sleep(250);
-  await press(page.getByRole("button", { name: "Comment", exact: true }));
-
-  // 7. Send every comment to Claude.
-  caption("Request changes from Claude");
-  await sleep(400);
-  const requestChanges = header.getByRole("button", { name: /^Request changes/ });
-  await press(requestChanges, { outline: true });
-  await agent("claudeWorks");
-  await sleep(700);
-
-  // 8. Claude makes the changes and answers each comment.
-  caption("Claude makes the changes and replies");
-  // Out of the way of the replies, beside the diff.
-  await moveTo(aside(), { ms: 300 });
-  await agent("claudeFixes");
-  await scrollDiff(-2000, 400);
-  await agent("claudeReplies", "reviewer");
-  await sleep(500);
-  await agent("claudeReplies", "own");
+  title("Spot a bug? Comment on the line.", "Review");
+  await highlight(await codeBox(line(14)), 1500, true);
   await sleep(1000);
-  await agent("claudeDone");
-  pace(1);
-  await sleep(1500);
+  await moveTo(fileDiff.locator('[data-column-number="14"]').first());
+  await sleep(160);
+  await click(fileDiff.locator("[data-utility-button]"));
+  await sleep(300);
+  await type("A knight can land on its own pieces here. Skip those squares.");
+  await sleep(300);
+  await press(page.getByRole("button", { name: "Comment", exact: true }));
+  await sleep(450);
 
-  // 9. Both comments are answered: resolve them. The first collapsing brings the second into view.
-  caption("Resolve comments once they're addressed");
-  /** The Resolve button of the thread whose last message starts with `reply`. */
-  const resolve = (reply) =>
-    page
-      .locator("div")
-      .filter({ hasText: reply })
-      .filter({ has: page.getByRole("button", { name: "Resolve", exact: true }) })
-      .last() // The innermost match is the thread's card.
-      .getByRole("button", { name: "Resolve", exact: true });
+  // 3. Request changes sends the comment to Claude, which fixes the line and answers.
+  title("Send your review straight to the agent.", "Fix");
+  await press(page.getByRole("button", { name: /^Request changes/ }).first(), { outline: true });
+  await agent("claudeWorks");
+  await sleep(900);
+  title("Claude fixes it and replies in the thread.", "Fix");
+  await moveTo({ x: VIEW.width - 36, y: VIEW.height * 0.5 }, { ms: 300 });
+  await sleep(300);
+  await agent("claudeFixes");
+  // The file is two lines longer once the fix is in.
+  await line(19).waitFor();
+  const [above, fixed] = [await codeBox(line(15)), await codeBox(line(16))];
+  await highlight({ ...above, width: Math.max(above.width, fixed.width), height: fixed.y + fixed.height - above.y }, 1300);
+  await sleep(1100);
+  await agent("claudeReplies");
+  await sleep(450);
+  await agent("claudeDone");
+  await sleep(600);
+  await page.screenshot({ path: STILL_FILE });
+  await sleep(1100);
+  // The comment is settled. The whole thread has to be in view to resolve it.
+  const resolve = page.getByRole("button", { name: "Resolve", exact: true }).first();
+  const below = (await box(resolve)).y + 60 - VIEW.height;
+  if (below > 0) await scroll(below, 300);
+  await press(resolve);
   await sleep(500);
-  await press(resolve("Renamed it to"), { outline: true });
-  await sleep(700);
-  await press(resolve("Fixed: squares with our own pieces"), { outline: true });
-  await sleep(2300);
+
+  // 4. The pull request moves to GitHub as a draft.
+  title("Happy with it? Create it on GitHub.", "Ship");
+  await agent("published");
+  await press(page.getByText("Create on GitHub").first(), { outline: true });
+  await moveTo({ x: VIEW.width * 0.55, y: VIEW.height * 0.82 }, { ms: 500 });
+  await page.getByText("Draft", { exact: true }).first().waitFor();
+  title("Reviewed before the first push.", "Ship");
+  // It's listed with the reviewer's GitHub pull requests now, further down.
+  await page.waitForFunction(
+    ([name, y]) => [...document.querySelectorAll("*")].find((e) => e.children.length === 0 && e.textContent === name)?.getBoundingClientRect().y > y + 20,
+    [PULL_TITLE, local.y],
+  );
+  await highlight(await row(), 1300);
+  await sleep(2400);
 } catch (error) {
   // Shows where the story got stuck.
   await page.screenshot({ path: path.join(os.tmpdir(), "piccolo-demo-error.png") });
@@ -343,104 +302,84 @@ console.log(`Recorded ${frames.length} frames over ${(end - start).toFixed(1)}s`
 
 // --- Framing --------------------------------------------------------------------------------
 
-/** The caption at `t`, and how visible it is: it fades in, and out before the next one. */
-function captionAt(t) {
-  const i = captions.findLastIndex((c) => c.t <= t);
-  if (i === -1 || !captions[i].text) return null;
-  const next = captions[i + 1]?.t ?? end + 10;
-  const alpha = Math.min(clamp((t - captions[i].t) / 0.3, 0, 1), clamp((next - t) / 0.25, 0, 1));
-  return { text: captions[i].text, alpha };
+// The moment of the recording each of its video frames shows, sped up as `pace` says.
+const times = [];
+for (let t = start; t < end; t += (paces.findLast((p) => p.t <= t)?.rate ?? 1) / OUT.fps) times.push(t);
+/** The video frame of the recording that shows the moment `t`. */
+const frameAt = (t) => {
+  const i = times.findIndex((time) => time >= t);
+  return i === -1 ? times.length : i;
+};
+for (const event of titles) event.frame = frameAt(event.t);
+
+const lead = Math.round((INTRO + TERMINAL) * OUT.fps);
+const total = lead + times.length + Math.round(OUTRO * OUT.fps);
+
+/** What to draw for video frame `n`. */
+function sceneAt(n) {
+  const t = n / OUT.fps;
+  if (t < INTRO) return { kind: "intro", t, left: INTRO - t };
+  if (n < lead) return { kind: "terminal", t: t - INTRO, left: lead / OUT.fps - t, step: 0, steps: STEPS };
+  const i = n - lead;
+  if (i >= times.length) return { kind: "outro", t: (i - times.length) / OUT.fps };
+  const frame = frames[Math.max(0, frames.findLastIndex((f) => f.t <= times[i]))];
+  const heading = titles.findLast((h) => h.frame <= i) ?? titles[0];
+  return {
+    kind: "app",
+    t: i / OUT.fps,
+    left: (times.length - i) / OUT.fps,
+    src: `/${path.basename(frame.file)}`,
+    title: heading.text,
+    titleAge: (i - heading.frame) / OUT.fps,
+    step: heading.step,
+    steps: STEPS,
+  };
 }
 
 const compositor = await chromium.launch();
 const canvasPage = await compositor.newPage();
-const fontFile = path.join(ROOT, "node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2");
+const asset = (file) => fs.readFileSync(path.join(ROOT, file));
 await canvasPage.route("http://demo.local/**", (route) => {
   const url = new URL(route.request().url());
   if (url.pathname === "/") return route.fulfill({ contentType: "text/html", body: compositorPage() });
-  if (url.pathname === "/inter.woff2") return route.fulfill({ contentType: "font/woff2", body: fs.readFileSync(fontFile) });
+  if (url.pathname === "/inter.woff2") return route.fulfill({ contentType: "font/woff2", body: asset("node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") });
+  if (url.pathname === "/mono.woff2") return route.fulfill({ contentType: "font/woff2", body: asset("node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2") });
+  if (url.pathname === "/icon.png") return route.fulfill({ contentType: "image/png", body: asset("src-tauri/icons/128x128@2x.png") });
   return route.fulfill({ contentType: "image/jpeg", body: fs.readFileSync(path.join(frameDir, path.basename(url.pathname))) });
 });
 await canvasPage.goto("http://demo.local/");
-await canvasPage.evaluate(() => document.fonts.load("600 34px Inter"));
+await canvasPage.evaluate(() => window.ready);
+
+// The score: a click where the reviewer clicks, a chime where a step begins.
+const second = (frame) => (lead + frame) / OUT.fps;
+const stepStarts = titles.filter((h, i) => i > 0 && h.step !== titles[i - 1].step).map((h) => second(h.frame));
+const scoreFile = path.join(frameDir, "score.raw");
+fs.writeFileSync(
+  scoreFile,
+  score({
+    seconds: total / OUT.fps,
+    clicks: clicks.map((t) => second(frameAt(t))),
+    chimes: [INTRO, ...stepStarts, total / OUT.fps - OUTRO],
+  }),
+);
 
 fs.mkdirSync(path.dirname(OUT_FILE), { recursive: true });
 const ffmpeg = spawn(
   "ffmpeg",
   ["-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", String(OUT.fps), "-c:v", "mjpeg", "-i", "-",
-    "-c:v", "libx264", "-preset", "slow", "-crf", "27", "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT_FILE],
+    "-f", "f32le", "-ar", "48000", "-ac", "1", "-i", scoreFile,
+    "-c:v", "libx264", "-preset", "slow", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart", OUT_FILE],
   { stdio: ["pipe", "inherit", "inherit"] },
 );
 const finished = new Promise((resolve, reject) => ffmpeg.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg exited with ${code}`)))));
 
-/** What to draw at `t`: the latest frame captured by then, and the caption. */
-function sceneAt(t) {
-  const index = Math.max(0, frames.findLastIndex((f) => f.t <= t));
-  return { src: `/${path.basename(frames[index].file)}`, caption: captionAt(t) };
-}
-
-// The moment each video frame shows, sped up as `pace` says.
-const times = [];
-for (let t = start; t < end; t += (paces.findLast((p) => p.t <= t)?.rate ?? 1) / OUT.fps) times.push(t);
-const total = times.length;
-for (let i = 0; i < total; i++) {
-  const t = times[i];
-  const jpeg = await canvasPage.evaluate((scene) => window.render(scene), sceneAt(t));
+for (let n = 0; n < total; n++) {
+  const jpeg = await canvasPage.evaluate((scene) => window.render(scene), sceneAt(n));
   if (!ffmpeg.stdin.write(Buffer.from(jpeg, "base64"))) await new Promise((resolve) => ffmpeg.stdin.once("drain", resolve));
-  if (i % OUT.fps === 0) process.stdout.write(`\rFraming ${Math.round((i / total) * 100)}%`);
+  if (n % OUT.fps === 0) process.stdout.write(`\rFraming ${Math.round((n / total) * 100)}%`);
 }
 ffmpeg.stdin.end();
 await finished;
 await compositor.close();
 fs.rmSync(frameDir, { recursive: true, force: true });
-console.log(`\rWrote ${path.relative(ROOT, OUT_FILE)}: ${(total / OUT.fps).toFixed(1)}s, ${(fs.statSync(OUT_FILE).size / 1e6).toFixed(1)} MB`);
-
-
-/** The page that draws each video frame: a captured frame, then the caption. */
-function compositorPage() {
-  return /* html */ `<!doctype html>
-<style>@font-face { font-family: Inter; src: url(/inter.woff2); font-weight: 100 900; }</style>
-<canvas width="${OUT.width}" height="${OUT.height}"></canvas>
-<script>
-  const canvas = document.querySelector("canvas");
-  let loaded = { src: null, img: null };
-  async function image(src) {
-    if (loaded.src !== src) {
-      const img = new Image();
-      img.src = src;
-      await img.decode();
-      loaded = { src, img };
-    }
-    return loaded.img;
-  }
-  async function draw(target, { src, caption }) {
-    const c = target.getContext("2d");
-    c.imageSmoothingQuality = "high";
-    c.drawImage(await image(src), 0, 0, target.width, target.height);
-    if (!caption) return;
-    c.save();
-    c.globalAlpha = caption.alpha;
-    c.font = "600 34px Inter";
-    const width = c.measureText(caption.text).width + 64;
-    const height = 70;
-    const x = (target.width - width) / 2;
-    const y = target.height - height - 46 + (1 - caption.alpha) * 10;
-    c.fillStyle = "rgba(13, 17, 23, 0.88)";
-    c.strokeStyle = "rgba(255, 255, 255, 0.14)";
-    c.lineWidth = 2;
-    c.beginPath();
-    c.roundRect(x, y, width, height, height / 2);
-    c.fill();
-    c.stroke();
-    c.fillStyle = "#f0f6fc";
-    c.textAlign = "center";
-    c.textBaseline = "middle";
-    c.fillText(caption.text, target.width / 2, y + height / 2 + 1);
-    c.restore();
-  }
-  window.render = async (scene) => {
-    await draw(canvas, scene);
-    return canvas.toDataURL("image/jpeg", 0.96).slice("data:image/jpeg;base64,".length);
-  };
-</script>`;
-}
+console.log(`\rWrote ${path.relative(ROOT, STILL_FILE)} and ${path.relative(ROOT, OUT_FILE)}: ${(total / OUT.fps).toFixed(1)}s, ${(fs.statSync(OUT_FILE).size / 1e6).toFixed(1)} MB`);

@@ -44,7 +44,7 @@ export const keys = {
   pulse: (repo: string, number: number) => ["pulse", repo, number] as const,
 };
 
-const LISTS_CACHE = "piccolo.pulls.lists";
+export const LISTS_CACHE = "piccolo.pulls.lists";
 
 /** The lists as last fetched, so the app opens with them while it asks GitHub again. */
 function cachedLists(): { data: PullLists; at: number } | undefined {

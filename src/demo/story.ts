@@ -1,8 +1,8 @@
-// What happens in the README demo: Claude is adding knight moves to a chess engine. The reviewer
-// ⌘-clicks into the board's code, then copies a review prompt into Codex, which joins and comments.
-// The reviewer agrees with one comment, adds one of their own, and Claude makes the changes and
-// replies. Kept small and plain so someone seeing it for the first time can follow the code and the
-// comments.
+// What happens in the README demo: Claude has added knight moves to a chess engine and opened a
+// local pull request. The reviewer reads the diff and comments on a bug (a knight can land on its
+// own pieces), requests changes, and Claude fixes it and replies. The reviewer checks just that
+// fix, resolves the comment and creates the pull request on GitHub. Kept small and plain so someone
+// seeing it for the first time can follow the code and the comment.
 
 export const REPO = "~/code/chess";
 export const WORKTREE = `${REPO}/chess.knight-moves`;
@@ -11,7 +11,12 @@ export const BRANCH = "feat/knight-moves";
 export const OTHER_WORKTREE = `${REPO}/chess.flip-board`;
 
 export const SESSION_TITLE = "Add knight moves";
-export const REVIEW_TITLE = "Review knight moves";
+
+/** The local pull request, as Claude opened it: what `piccolo pr create` is given in the video. */
+export const PULL = { title: "Knight moves", body: "Knights move in an L, and can jump over pieces." };
+
+/** The repository on GitHub, whose owner is the reviewer, and the number the pull request gets there. */
+export const GITHUB = { repo: "alex/chess", viewer: "alex", number: 42 };
 
 const lines = (...l: string[]) => l.join("\n") + "\n";
 
@@ -54,7 +59,7 @@ export const FILES: { path: string; main: string; v1: string; v2: string }[] = [
       'import type { Board, Square } from "../board";',
       "",
       "/** Every jump a knight makes: two squares one way, one to the side. */",
-      "const KNIGHT_JUMPS = [",
+      "const JUMPS = [",
       "  [1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2],",
       "];",
       "",
@@ -63,11 +68,10 @@ export const FILES: { path: string; main: string; v1: string; v2: string }[] = [
       "  const [file, rank] = board.coordinates(from);",
       "  const color = board.pieceAt(from)?.color;",
       "  const moves: Square[] = [];",
-      "  for (const [df, dr] of KNIGHT_JUMPS) {",
+      "  for (const [df, dr] of JUMPS) {",
       "    const to = board.square(file + df, rank + dr);",
-      "    // Off the board, or one of our own pieces is there.",
-      "    if (!to || board.pieceAt(to)?.color === color) continue;",
-      "    moves.push(to);",
+      "    // A knight can't land on one of its own pieces.",
+      "    if (to && board.pieceAt(to)?.color !== color) moves.push(to);",
       "  }",
       "  return moves;",
       "}",
@@ -136,48 +140,18 @@ export const OTHER_FILE = {
   ),
 };
 
-/** The name the reviewer ⌘-clicks, on this line of the diff, to see where it's defined. */
-export const LOOKUP = { path: "src/moves/knight.ts", line: 13, name: "square" };
-
-/**
- * A comment on lines of a file, where it sits in v1 and after Claude's changes (v2). `key` names
- * it for the recorder.
- */
-export type StoryComment = { key: string; path: string; v1: [number, number]; v2: [number, number]; body: string };
-
-/** Codex's review, in the order it writes it. */
-export const CODEX_COMMENTS: StoryComment[] = [
-  {
-    key: "own",
-    path: "src/moves/knight.ts",
-    v1: [13, 13],
-    v2: [14, 14],
-    body: "**Bug:** this also lands on squares with our own pieces.",
-  },
-];
-
-/** What the reviewer types, and where it sits after Claude's changes. */
+/** What the reviewer types, on which line of v1, and the line it sits on after Claude's changes. */
 export const REVIEWER_COMMENT = {
   path: "src/moves/knight.ts",
-  line: 4,
-  v2: [4, 4] as [number, number],
-  body: "Let's call this `KNIGHT_JUMPS`, so it reads well next to the other pieces' moves.",
+  line: 14,
+  v2: [16, 16] as [number, number],
+  body: "A knight can land on its own pieces here. Skip those squares.",
 };
 
-/** Claude's answers, by the comment they answer (`reviewer` for the reviewer's). */
-export const CLAUDE_REPLIES: Record<string, string> = {
-  own: "Fixed: squares with our own pieces are skipped now.",
-  reviewer: "Renamed it to `KNIGHT_JUMPS`.",
-};
+/** Claude's answer to it. */
+export const CLAUDE_REPLY = "Fixed. Knights now skip squares that hold their own pieces.";
 
 export const COMMITS = {
   v1: "Generate knight moves",
   v2: "Keep knights off their own pieces",
 };
-
-/** What Codex prints in the terminal as it works on the pasted prompt, one step at a time. */
-export const CODEX_STEPS: { title: string; detail: string; output: string }[] = [
-  { title: "Ran", detail: `piccolo -C ${WORKTREE} guide --request 1`, output: "# Reviewing feat/knight-moves  … +18 lines" },
-  { title: "Explored", detail: "", output: "Read knight.ts, knight.test.ts, board.ts" },
-  { title: "Ran", detail: "piccolo comment --as codex src/moves/knight.ts:13 …", output: "Commented on src/moves/knight.ts:13 (#1)." },
-];

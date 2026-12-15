@@ -56,17 +56,17 @@ const worktree = (
 
 export const mockRepos: Repo[] = [
   {
-    id: "~/projects/spoke-app",
-    name: "spoke-app",
-    path: "~/projects/spoke-app",
+    id: "~/projects/shop-app",
+    name: "shop-app",
+    path: "~/projects/shop-app",
     defaultBranch: "main",
     error: null,
     worktrees: [
-      worktree("~/projects/spoke-app", "spoke-app", "main", { minutes: 60 * 50, isMain: true }),
-      worktree("~/projects/spoke-app", "auth-session", "feat/auth-session-refresh", { dirty: true, minutes: 2, unpushed: 2 }),
-      worktree("~/projects/spoke-app", "billing", "agent/refactor-billing-webhooks", { minutes: 38 }),
-      worktree("~/projects/spoke-app", "nav", "fix/nav-overflow", { minutes: 60 * 26 }),
-      worktree("~/projects/spoke-app", "codemod", "agent/migrate-logger", { minutes: 60 * 3, unpushed: null }),
+      worktree("~/projects/shop-app", "shop-app", "main", { minutes: 60 * 50, isMain: true }),
+      worktree("~/projects/shop-app", "auth-session", "feat/auth-session-refresh", { dirty: true, minutes: 2, unpushed: 2 }),
+      worktree("~/projects/shop-app", "billing", "agent/refactor-billing-webhooks", { minutes: 38 }),
+      worktree("~/projects/shop-app", "nav", "fix/nav-overflow", { minutes: 60 * 26 }),
+      worktree("~/projects/shop-app", "codemod", "agent/migrate-logger", { minutes: 60 * 3, unpushed: null }),
     ],
   },
   {
@@ -83,7 +83,7 @@ export const mockRepos: Repo[] = [
 const localPulls: LocalPull[] = [
   {
     id: 3,
-    repo: "~/projects/spoke-app",
+    repo: "~/projects/shop-app",
     branch: "agent/refactor-billing-webhooks",
     title: "Refactor billing webhooks into typed events",
     body: "Stripe's webhook handler had grown into one `switch` over untyped payloads.\n\n- Each event gets a type and a handler in `webhooks/events.ts`\n- `stripe.ts` only verifies signatures now\n- The generated schema is regenerated, no hand edits",
@@ -95,7 +95,7 @@ const localPulls: LocalPull[] = [
   },
   {
     id: 2,
-    repo: "~/projects/spoke-app",
+    repo: "~/projects/shop-app",
     branch: "agent/migrate-logger",
     title: "Migrate to the structured logger",
     body: "Replaces `console.log` calls with `logger.info` and friends across `src/modules`, with a codemod. No behaviour changes.",
@@ -107,7 +107,7 @@ const localPulls: LocalPull[] = [
   },
   {
     id: 1,
-    repo: "~/projects/spoke-app",
+    repo: "~/projects/shop-app",
     branch: "feat/auth-session-refresh",
     title: "Refresh sessions before they expire",
     body: "Moves token refresh into the auth middleware.",
@@ -138,7 +138,7 @@ export async function mockCreateGithubPull(id: number): Promise<string> {
   await new Promise((resolve) => setTimeout(resolve, 1200));
   if (localStorage.getItem("mock-create-pull") === "fail") throw "To get started with GitHub CLI, please run:  gh auth login";
   await changeLocalPull(id, { closed: true });
-  return `https://github.com/spoke/spoke-app/pull/${7000 + id}`;
+  return mockState.pullUrl(id);
 }
 
 /** `patch` replaces the synthetic one, for files with real contents (see src/demo). */
@@ -149,7 +149,7 @@ const committed = (f: FileInit): MockFile => ({ binary: false, generated: false,
 const uncommitted = (f: FileInit): MockFile => ({ binary: false, generated: false, ...f, committed: false });
 
 const files: Record<string, MockFile[]> = {
-  "~/projects/spoke-app/auth-session": [
+  "~/projects/shop-app/auth-session": [
     committed({ path: "src/auth/session.ts", status: "modified", additions: 8, deletions: 3 }),
     committed({ path: "src/auth/tokens.ts", status: "added", additions: 44, deletions: 0 }),
     committed({ path: "src/auth/refresh.ts", status: "added", additions: 44, deletions: 0 }),
@@ -165,50 +165,50 @@ const files: Record<string, MockFile[]> = {
     committed({ path: "public/logo.png", status: "modified", additions: 0, deletions: 0, binary: true }),
     uncommitted({ path: ".changeset/brave-owls-sing.md", status: "added", additions: 5, deletions: 0 }),
   ],
-  "~/projects/spoke-app/billing": [
+  "~/projects/shop-app/billing": [
     committed({ path: "services/billing/webhooks/handler.ts", status: "modified", additions: 8, deletions: 3 }),
     committed({ path: "services/billing/webhooks/events.ts", status: "added", additions: 44, deletions: 0 }),
     committed({ path: "services/billing/stripe.ts", status: "modified", additions: 8, deletions: 3 }),
     committed({ path: "services/billing/generated/schema.ts", status: "modified", additions: 8, deletions: 3, generated: true }),
   ],
-  "~/projects/spoke-app/nav": [
+  "~/projects/shop-app/nav": [
     committed({ path: "src/ui/components/Nav.tsx", status: "modified", additions: 8, deletions: 3 }),
     committed({ path: "src/ui/styles/nav.css", status: "modified", additions: 8, deletions: 3 }),
   ],
   // A large change for checking scroll performance.
-  "~/projects/spoke-app/codemod": Array.from({ length: 240 }, (_, i) =>
+  "~/projects/shop-app/codemod": Array.from({ length: 240 }, (_, i) =>
     committed({ path: `src/modules/m${Math.floor(i / 12)}/file${i}.ts`, status: "modified", additions: 8, deletions: 3 }),
   ),
   "~/projects/infra/infra": [uncommitted({ path: "terraform/modules/db/main.tf", status: "modified", additions: 8, deletions: 3 })],
 };
 
 /** Worktrees whose branch was merged into the base branch. */
-const merged = new Set(["~/projects/spoke-app/nav"]);
+const merged = new Set(["~/projects/shop-app/nav"]);
 
 // Every mock worktree is at a41c9e2.
 const tip = "a41c9e2f0d3b7c6e5a4b3c2d1e0f9a8b7c6d5e4f";
 /** Branches' pull requests on GitHub; the billing webhooks and the logger migration are only local. */
 const pullRequests: Record<string, PullRequest> = {
-  "feat/auth-session-refresh": { number: 412, state: "open", url: "https://github.com/spoke/spoke-app/pull/412", draft: false, approved: true, base: null, tip },
-  "fix/nav-overflow": { number: 377, state: "merged", url: "https://github.com/spoke/spoke-app/pull/377", draft: false, approved: true, base: null, tip },
+  "feat/auth-session-refresh": { number: 412, state: "open", url: "https://github.com/acme/shop-app/pull/412", draft: false, approved: true, base: null, tip },
+  "fix/nav-overflow": { number: 377, state: "merged", url: "https://github.com/acme/shop-app/pull/377", draft: false, approved: true, base: null, tip },
 };
 
 const delay = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 150));
 
 /** Each worktree's commits, newest first. */
 const commitLog: Record<string, [subject: string, author: string, minutes: number][]> = {
-  "~/projects/spoke-app/auth-session": [
+  "~/projects/shop-app/auth-session": [
     ["Refresh the session before it expires", "Claude", 4],
     ["Retry requests once after a token refresh", "Claude", 21],
     ["Move tokens out of the legacy cookie", "Jannik Bertram", 95],
   ],
-  "~/projects/spoke-app/billing": [
+  "~/projects/shop-app/billing": [
     ["Regenerate the billing schema", "Claude", 38],
     ["Handle invoice.paid in the webhook handler", "Claude", 52],
     ["Split webhook events into their own module", "Claude", 70],
   ],
-  "~/projects/spoke-app/nav": [["Keep the nav from overflowing on small screens", "Jannik Bertram", 60 * 26]],
-  "~/projects/spoke-app/codemod": [
+  "~/projects/shop-app/nav": [["Keep the nav from overflowing on small screens", "Jannik Bertram", 60 * 26]],
+  "~/projects/shop-app/codemod": [
     ["Migrate the remaining modules to the new logger", "Claude", 60 * 3],
     ["Migrate the first modules to the new logger", "Claude", 60 * 4],
   ],
@@ -463,7 +463,7 @@ const lines = (startLine: number, endLine: number): LineRange => ({
 
 let nextId = 100;
 const threads: Record<string, (Thread | GeneralThread)[]> = {
-  "~/projects/spoke-app/auth-session": [
+  "~/projects/shop-app/auth-session": [
     {
       id: 6,
       path: null,
@@ -595,7 +595,7 @@ const threads: Record<string, (Thread | GeneralThread)[]> = {
 };
 
 // A branch with no changes left: its only file was added, commented on and deleted again.
-threads["~/projects/spoke-app/spoke-app"] = [
+threads["~/projects/shop-app/shop-app"] = [
   {
     id: 8,
     path: null,
@@ -628,7 +628,7 @@ export function mockThreads(worktreePath: string): Promise<(Thread | GeneralThre
   return delay(structuredClone(threads[worktreePath] ?? []));
 }
 
-const mockWorktree = "~/projects/spoke-app/auth-session";
+const mockWorktree = "~/projects/shop-app/auth-session";
 
 /**
  * The first worktree's sessions: Claude building it, Codex reviewing it right now, and an earlier
@@ -708,6 +708,8 @@ export const mockState = {
   sessionsWorktree: mockWorktree,
   /** Whole files by worktree, on the base branch and at its head, for code navigation; otherwise placeholders. */
   texts: {} as Record<string, { base: Record<string, string>; head: Record<string, string> }>,
+  /** Where a local pull request is on GitHub once it's created there. */
+  pullUrl: (id: number) => `https://github.com/acme/shop-app/pull/${7000 + id}`,
   /** The next id for a thread or message. */
   nextId: () => nextId++,
 };

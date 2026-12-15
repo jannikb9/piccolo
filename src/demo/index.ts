@@ -1,25 +1,25 @@
 // The README demo (`?demo` in a plain browser). Replaces the placeholder data with the story in
-// story.ts, frames the app like a macOS window, draws a pointer and a terminal running Codex, and
-// exposes `window.demo`: what the agents do, for scripts/demo/record.mjs to call while it plays
-// the reviewer.
+// story.ts and GitHub with github.ts, draws the window's traffic lights and a pointer, and exposes
+// `window.demo`: what Claude and GitHub do, for scripts/demo/record.mjs to call while it plays the
+// reviewer.
 import { structuredPatch } from "diff";
 import { queryClient } from "../lib/queries";
 import { autoTitle, mockState, type MockFile } from "../mock";
 import { useStore as usePullsStore } from "../pulls/store";
 import { useStore } from "../store";
-import type { CommentMessage, ExcerptRow, LineRange, Repo, ReviewRequest, Thread, Worktree } from "../types";
+import type { CommentMessage, LineRange, Repo, ReviewRequest, Worktree } from "../types";
 import "./demo.css";
-import { codexSteps, openTerminal } from "./terminal";
+import { publish } from "./github";
 import {
   BRANCH,
-  CLAUDE_REPLIES,
-  CODEX_COMMENTS,
+  CLAUDE_REPLY,
   COMMITS,
   FILES,
+  GITHUB,
   OTHER_FILE,
   OTHER_WORKTREE,
+  PULL,
   REPO,
-  REVIEW_TITLE,
   REVIEWER_COMMENT,
   SESSION_TITLE,
   UNCHANGED_FILES,
@@ -85,18 +85,17 @@ for (const record of [mockState.files, mockState.pullRequests, mockState.commitL
 }
 mockState.merged.clear();
 mockState.repos.push(repo);
-// Claude opened the knight moves as a local pull request, and the flip as another.
+// Claude opened the knight moves as a local pull request just now, and the flip as another.
 mockState.localPulls.push(
-  { id: 1, repo: REPO, branch: BRANCH, title: autoTitle(BRANCH), body: "Knights move in an L, and can jump over pieces.", authorName: "claude", sessionId: null, closed: false, createdAt: minutesAgo(20), updatedAt: minutesAgo(20) },
+  { id: 1, repo: REPO, branch: BRANCH, title: PULL.title, body: PULL.body, authorName: "claude", sessionId: null, closed: false, createdAt: minutesAgo(0), updatedAt: minutesAgo(0) },
   { id: 2, repo: REPO, branch: "feat/flip-board", title: "Flip the board when playing black", body: "", authorName: "claude", sessionId: null, closed: false, createdAt: minutesAgo(60 * 3), updatedAt: minutesAgo(60 * 3) },
 );
 mockState.files[OTHER_WORKTREE] = [patchFile(OTHER_FILE.path, OTHER_FILE.main, OTHER_FILE.v1)];
 mockState.commitLog[OTHER_WORKTREE] = [["Flip the board when playing black", "You", 60 * 3]];
 mockState.sessionsWorktree = WORKTREE;
 mockState.sessionOfAgent.claude = "claude";
-mockState.sessionOfAgent.codex = "codex";
-// Claude has written knight moves and waits in its session. Codex joins once it's given the
-// copied prompt.
+mockState.pullUrl = () => `https://github.com/${GITHUB.repo}/pull/${GITHUB.number}`;
+// Claude has written knight moves and waits in its session.
 mockState.sessions.push({
   id: "claude",
   agent: "claude",
@@ -106,7 +105,7 @@ mockState.sessions.push({
   cwd: WORKTREE,
   inWorktree: true,
   startedAt: minutesAgo(25),
-  lastSeen: minutesAgo(2),
+  lastSeen: minutesAgo(0),
   reachable: true,
   model: "claude-opus-5-5",
 });
@@ -122,17 +121,6 @@ const lineRange = ([start, end]: [number, number]): LineRange => ({
   endLine: end,
 });
 
-/** The lines around a comment in v1, as the backend would snapshot them. */
-function excerpt(path: string, range: LineRange): ExcerptRow[] {
-  const text = FILES.find((f) => f.path === path)!.v1.split("\n");
-  const from = Math.max(1, range.startLine - 3);
-  const to = Math.min(text.length - 1, range.endLine + 3);
-  return Array.from({ length: to - from + 1 }, (_, i) => {
-    const n = from + i;
-    return { kind: "add", old: null, new: n, text: text[n - 1], commented: n >= range.startLine && n <= range.endLine };
-  });
-}
-
 const message = (authorName: string, body: string): CommentMessage => ({
   id: mockState.nextId(),
   author: "agent",
@@ -147,7 +135,6 @@ const message = (authorName: string, body: string): CommentMessage => ({
 });
 
 const threads = () => (mockState.threads[WORKTREE] ??= []);
-const codexThreads = new Map<string, number>();
 const session = (id: string) => mockState.sessions.find((s) => s.id === id)!;
 /** The newest request of `kind`, as the app made it when the reviewer asked. */
 const latest = (kind: ReviewRequest["kind"]) => mockState.requests.find((r) => r.kind === kind)!;
@@ -159,7 +146,7 @@ function setVersion(version: "v1" | "v2") {
     head: { ...UNCHANGED_FILES, ...Object.fromEntries(FILES.map((f) => [f.path, f[version]])) },
   };
   mockState.commitLog[WORKTREE] =
-    version === "v1" ? [[COMMITS.v1, "Claude", 2]] : [[COMMITS.v2, "Claude", 0], [COMMITS.v1, "Claude", 2]];
+    version === "v1" ? [[COMMITS.v1, "Claude", 1]] : [[COMMITS.v2, "Claude", 0], [COMMITS.v1, "Claude", 1]];
   if (version === "v2") repo.worktrees.find((w) => w.id === WORKTREE)!.updatedAt = Date.now();
 }
 setVersion("v1");
@@ -173,82 +160,23 @@ const act =
   };
 
 const demo = {
-  /** The reviewer switches to the terminal where Codex runs. */
-  openTerminal,
-
-  /** Codex prints the next `count` steps of its work in the terminal. */
-  codexSteps,
-
-  /** Codex takes on the review prompt pasted into it, and so shows up as on the branch. */
-  codexJoins: act(() => {
-    mockState.sessions.push({
-      id: "codex",
-      agent: "codex",
-      title: REVIEW_TITLE,
-      status: null,
-      running: null,
-      cwd: REPO,
-      inWorktree: false,
-      startedAt: minutesAgo(9),
-      lastSeen: Date.now(),
-      reachable: true,
-      model: "gpt-6-astra",
-    });
-    const request = latest("review");
-    Object.assign(request, { agent: "codex", sessionId: "codex", startedAt: Date.now() });
-  }),
-
-  /** Codex comments on lines; `key` is one of story.ts's CODEX_COMMENTS. */
-  codexComments: act((key: string) => {
-    const comment = CODEX_COMMENTS.find((c) => c.key === key)!;
-    const range = lineRange(comment.v1);
-    const thread: Thread = {
-      id: mockState.nextId(),
-      path: comment.path,
-      range,
-      position: range,
-      resolved: false,
-      dismissed: false,
-      excerpt: excerpt(comment.path, range),
-      messages: [message("codex", comment.body)],
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    };
-    threads().push(thread);
-    codexThreads.set(key, thread.id);
-    latest("review").comments += 1;
-    session("codex").lastSeen = Date.now();
-  }),
-
-  /** Codex is done reviewing. */
-  codexFinishes: act(() => {
-    latest("review").finishedAt = Date.now();
-  }),
-
   /** Claude takes on the comments sent to it. */
   claudeWorks: act(() => {
     session("claude").status = "busy";
     latest("implement").startedAt = Date.now();
   }),
 
-  /** Claude commits its fix; the comments move with the lines they're on. */
+  /** Claude commits its fix; the comment moves with the line it's on. */
   claudeFixes: act(() => {
     setVersion("v2");
-    for (const thread of threads()) {
-      if (thread.path === null) continue;
-      const key = [...codexThreads].find(([, id]) => id === thread.id)?.[0];
-      const comment = CODEX_COMMENTS.find((c) => c.key === key);
-      const lines = comment ? comment.v2 : thread.messages[0]?.author === "reviewer" ? REVIEWER_COMMENT.v2 : null;
-      if (lines) thread.position = lineRange(lines);
-    }
+    for (const thread of threads()) if (thread.path !== null) thread.position = lineRange(REVIEWER_COMMENT.v2);
   }),
 
-  /** Claude answers a comment: a key of CLAUDE_REPLIES. */
-  claudeReplies: act((key: string) => {
-    const id = key === "reviewer" ? threads().find((t) => t.messages[0]?.author === "reviewer")?.id : codexThreads.get(key);
-    const thread = threads().find((t) => t.id === id);
+  /** Claude answers the comment. */
+  claudeReplies: act(() => {
+    const thread = threads()[0];
     if (!thread) return;
-    thread.messages.push(message("claude", CLAUDE_REPLIES[key]));
+    thread.messages.push(message("claude", CLAUDE_REPLY));
     thread.updatedAt = Date.now();
     latest("implement").comments += 1;
   }),
@@ -258,6 +186,9 @@ const demo = {
     session("claude").status = "idle";
     latest("implement").finishedAt = Date.now();
   }),
+
+  /** GitHub has the pull request from here on, as a draft: called as the reviewer creates it there. */
+  published: publish,
 };
 
 declare global {
@@ -269,15 +200,6 @@ window.demo = demo;
 
 // The window's traffic lights, which the desktop app gets from macOS.
 document.documentElement.dataset.demo = "";
-
-// Narrow panels, so the diff's toolbar keeps its labels on the recording's small page. Set before
-// the app reads its saved layout; 64 is the window's margins in demo.css.
-{
-  const width = window.innerWidth - 64;
-  const [sidebar, files] = [200, 220];
-  const layout = { sidebar: (sidebar / width) * 100, files: (files / width) * 100, diff: ((width - sidebar - files) / width) * 100 };
-  localStorage.setItem("react-resizable-panels:main-layout", JSON.stringify(layout));
-}
 const lights = document.createElement("div");
 lights.className = "demo-traffic-lights";
 lights.innerHTML = "<span></span><span></span><span></span>";
@@ -309,7 +231,7 @@ window.addEventListener("mouseup", () => pointer.classList.remove("pressed"), op
 // without moving the camera.
 declare global {
   interface Window {
-    demoHighlight: (box: { x: number; y: number; width: number; height: number }, ms: number) => void;
+    demoHighlight: (box: { x: number; y: number; width: number; height: number }, ms: number, warn?: boolean) => void;
     demoUnhighlight: () => void;
   }
 }
@@ -319,9 +241,9 @@ function fadeOut(outline: HTMLElement) {
   outline.classList.add("out");
   outline.addEventListener("animationend", () => outline.remove());
 }
-window.demoHighlight = ({ x, y, width, height }, ms) => {
+window.demoHighlight = ({ x, y, width, height }, ms, warn = false) => {
   const outline = document.createElement("div");
-  outline.className = "demo-highlight";
+  outline.className = warn ? "demo-highlight warn" : "demo-highlight";
   Object.assign(outline.style, { left: `${x - 5}px`, top: `${y - 5}px`, width: `${width + 10}px`, height: `${height + 10}px` });
   document.body.append(outline);
   setTimeout(() => fadeOut(outline), ms);
