@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { useStore } from "../../store";
 import type { Check, Comment } from "../types";
-import { botName, cleanBody, isKnownReviewer, toActor } from "./bots";
+import { botName, cleanBody, isKnownReviewer, parseLogins, toActor } from "./bots";
 import { deploymentPreviews, findPreviews, tablePreviews, vercelProjects } from "./previews";
 
 const bot = (login: string, body: string, id = login): Comment => ({
@@ -17,8 +18,8 @@ const bot = (login: string, body: string, id = login): Comment => ({
 const vercelData = btoa(
   JSON.stringify({
     projects: [
-      { name: "spoke-dispatch-dev", previewUrl: "spoke-dispatch-dev-git-x.vercel.app", inspectorUrl: "https://vercel.com/i/1", nextCommitStatus: "DEPLOYED" },
-      { name: "circuit-marker-preview", previewUrl: "marker.vercel.app", inspectorUrl: "https://vercel.com/i/2", nextCommitStatus: "IGNORED" },
+      { name: "acme-web-dev", previewUrl: "acme-web-dev-git-x.vercel.app", inspectorUrl: "https://vercel.com/i/1", nextCommitStatus: "DEPLOYED" },
+      { name: "acme-docs-preview", previewUrl: "docs.vercel.app", inspectorUrl: "https://vercel.com/i/2", nextCommitStatus: "IGNORED" },
     ],
   }),
 );
@@ -31,8 +32,8 @@ const tableComment = bot(
 
 | App | Dev | Prod |
 | --- | --- | --- |
-| Spoke Dispatch | [deploy-preview-6036-spoke-dispatch-dev.vercel.app](https://deploy-preview-6036-spoke-dispatch-dev.vercel.app) | [prod](https://deploy-preview-6036-spoke-dispatch-prod.vercel.app) |
-| 🚀 **Spoke SSO** | [dev](https://deploy-preview-6036-spoke-sso-dev.vercel.app) | |
+| Acme Web | [deploy-preview-6036-acme-web-dev.vercel.app](https://deploy-preview-6036-acme-web-dev.vercel.app) | [prod](https://deploy-preview-6036-acme-web-prod.vercel.app) |
+| 🚀 **Acme Auth** | [dev](https://deploy-preview-6036-acme-auth-dev.vercel.app) | |
 `,
 );
 
@@ -40,9 +41,9 @@ describe("previews", () => {
   it("reads a bot's table of links, named by row and column", () => {
     const previews = tablePreviews(tableComment.body);
     expect(previews.map((p) => [p.app, p.variant, p.url])).toEqual([
-      ["Spoke Dispatch", "Dev", "https://deploy-preview-6036-spoke-dispatch-dev.vercel.app"],
-      ["Spoke Dispatch", "Prod", "https://deploy-preview-6036-spoke-dispatch-prod.vercel.app"],
-      ["Spoke SSO", "Dev", "https://deploy-preview-6036-spoke-sso-dev.vercel.app"],
+      ["Acme Web", "Dev", "https://deploy-preview-6036-acme-web-dev.vercel.app"],
+      ["Acme Web", "Prod", "https://deploy-preview-6036-acme-web-prod.vercel.app"],
+      ["Acme Auth", "Dev", "https://deploy-preview-6036-acme-auth-dev.vercel.app"],
     ]);
   });
 
@@ -54,14 +55,14 @@ describe("previews", () => {
   it("decodes Vercel's comment data", () => {
     const projects = vercelProjects(vercelComment.body);
     expect(projects.map((p) => [p.app, p.url, p.state])).toEqual([
-      ["spoke-dispatch-dev", "https://spoke-dispatch-dev-git-x.vercel.app", "ready"],
-      ["circuit-marker-preview", "https://marker.vercel.app", "skipped"],
+      ["acme-web-dev", "https://acme-web-dev-git-x.vercel.app", "ready"],
+      ["acme-docs-preview", "https://docs.vercel.app", "skipped"],
     ]);
   });
 
   it("puts a bot's table first, with the status of the Vercel project it deploys", () => {
     const previews = findPreviews([vercelComment, tableComment], [], []);
-    expect(previews[0]).toMatchObject({ app: "Spoke Dispatch", variant: "Dev", state: "ready", inspectUrl: "https://vercel.com/i/1", commentId: "github-actions" });
+    expect(previews[0]).toMatchObject({ app: "Acme Web", variant: "Dev", state: "ready", inspectUrl: "https://vercel.com/i/1", commentId: "github-actions" });
     expect(previews.filter((p) => p.source === "vercel")).toHaveLength(2);
     // Vercel's own table links to its feedback page, not a deployment.
     expect(previews.some((p) => p.url?.includes("vercel.live"))).toBe(false);
@@ -96,29 +97,33 @@ describe("previews", () => {
 });
 
 describe("bots", () => {
-  it("counts Atlas as a bot, also on a user account", () => {
-    expect(toActor({ login: "atlas", __typename: "User" })?.isBot).toBe(true);
-    expect(toActor({ login: "atlas[bot]", __typename: "Bot" })?.isBot).toBe(true);
-    expect(toActor({ login: "atlasian", __typename: "User" })?.isBot).toBe(false);
+  it("counts an account named in Settings as a review bot, and only that one", () => {
+    expect(toActor({ login: "Robin", __typename: "User" })?.isBot).toBe(false);
+    expect(isKnownReviewer("robin")).toBe(false);
+    useStore.setState({ reviewBots: parseLogins("@Robin, sam[bot]  robin,, a/login") });
+    expect(useStore.getState().reviewBots).toEqual(["robin", "sam"]);
+    expect(toActor({ login: "Robin", __typename: "User" })?.isBot).toBe(true);
+    expect(toActor({ login: "robinson", __typename: "User" })?.isBot).toBe(false);
+    expect(isKnownReviewer("robin")).toBe(true);
+    expect(botName("robin")).toBe("Robin");
+    useStore.setState({ reviewBots: [] });
   });
 
   it("names bots as people call them", () => {
-    expect(botName("klippy-aka-spoke-review-bot")).toBe("Klippy");
-    expect(botName("atlas[bot]")).toBe("Atlas");
-    expect(botName("atlas-aka-spoke-review-bot")).toBe("Atlas");
+    expect(botName("robin-aka-acme-review-bot")).toBe("Robin");
     expect(botName("github-actions")).toBe("GitHub Actions");
     expect(botName("changeset-bot")).toBe("Changesets");
     expect(botName("my-deploy-bot[bot]")).toBe("My Deploy");
   });
 
   it("knows the bots that review code", () => {
-    for (const login of ["coderabbitai[bot]", "copilot-pull-request-reviewer", "claude[bot]", "cursor[bot]", "klippy-aka-spoke-review-bot", "atlas"])
+    for (const login of ["coderabbitai[bot]", "copilot-pull-request-reviewer", "claude[bot]", "cursor[bot]", "robin-aka-acme-review-bot"])
       expect(isKnownReviewer(login), login).toBe(true);
     for (const login of ["github-actions[bot]", "vercel[bot]", "codecov[bot]", "dependabot[bot]", "sonarcloud[bot]"]) expect(isKnownReviewer(login), login).toBe(false);
   });
 
   it("drops the markers bots keep state in", () => {
-    expect(cleanBody("<!-- spoke-review-bot:latest-review -->\nKlippy checked it.\n<!-- x -->")).toBe("Klippy checked it.");
+    expect(cleanBody("<!-- acme-review-bot:latest-review -->\nRobin checked it.\n<!-- x -->")).toBe("Robin checked it.");
     expect(cleanBody(`[vc]: #a:b\nHello`)).toBe("Hello");
   });
 });
@@ -127,17 +132,17 @@ describe("linear", async () => {
   const { linearIssues } = await import("./linear");
   it("finds the issue Linear's bot links, with its title, and ones the description links", () => {
     const issues = linearIssues({
-      body: "Closes [PRO-22673](https://linear.app/getcircuit/issue/PRO-22673/) and see https://linear.app/getcircuit/issue/ENG-7/x",
+      body: "Closes [WEB-2267](https://linear.app/acme/issue/WEB-2267/) and see https://linear.app/acme/issue/ENG-7/x",
       comments: [
         bot(
           "linear-code",
-          '<!-- linear-linkback -->\n<details>\n<summary><a href="https://linear.app/spokedelivery/issue/PRO-22673/track-connect">PRO-22673 Track Connect pickups</a></summary>',
+          '<!-- linear-linkback -->\n<details>\n<summary><a href="https://linear.app/acme/issue/WEB-2267/sidebar-width">WEB-2267 Remember the sidebar width</a></summary>',
         ),
       ],
     });
     expect(issues).toEqual([
-      { key: "PRO-22673", url: "https://linear.app/spokedelivery/issue/PRO-22673/track-connect", title: "Track Connect pickups" },
-      { key: "ENG-7", url: "https://linear.app/getcircuit/issue/ENG-7/x", title: null },
+      { key: "WEB-2267", url: "https://linear.app/acme/issue/WEB-2267/sidebar-width", title: "Remember the sidebar width" },
+      { key: "ENG-7", url: "https://linear.app/acme/issue/ENG-7/x", title: null },
     ]);
   });
 });

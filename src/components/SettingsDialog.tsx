@@ -1,10 +1,12 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import * as RadioGroup from "@radix-ui/react-radio-group";
 import { AlertTriangle, Check, LoaderCircle, X } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { isTauri, onOpenSettings } from "../lib/api";
 import { codeThemes, type CodeThemeId } from "../lib/codeThemes";
 import { useWorktrunk } from "../lib/queries";
+import { parseLogins } from "../pulls/lib/bots";
+import { queryClient as pullsClient } from "../pulls/lib/queries";
 import { useStore } from "../store";
 import { Button, Tooltip } from "./ui";
 
@@ -67,11 +69,54 @@ export function SettingsDialog() {
               </RadioGroup.Root>
               <p className="mt-2 text-[12px] text-fg-faint">Light and dark variants follow your system appearance.</p>
             </section>
+            <ReviewBotsSetting />
             <WorktrunkSetting />
           </div>
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+  );
+}
+
+/**
+ * The accounts to treat as review bots. Whether an author is a bot is decided as pull requests are
+ * read, so they're read again once the dialog closes with a changed list.
+ */
+function ReviewBotsSetting() {
+  const reviewBots = useStore((s) => s.reviewBots);
+  const setReviewBots = useStore((s) => s.setReviewBots);
+  const [text, setText] = useState(() => reviewBots.join(", "));
+  const before = useRef(reviewBots.join());
+
+  useEffect(
+    () => () => {
+      if (useStore.getState().reviewBots.join() === before.current) return;
+      for (const queryKey of [["lists"], ["detail"]]) void pullsClient.invalidateQueries({ queryKey });
+    },
+    [],
+  );
+
+  return (
+    <section className="border-t border-border-subtle p-4">
+      <h3 className="mb-2 text-[12px] font-medium text-fg-subtle">Review bots</h3>
+      <input
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+          setReviewBots(parseLogins(e.target.value));
+        }}
+        placeholder="GitHub usernames, separated by commas"
+        aria-label="Review bots"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        className="h-8 w-full rounded-md border border-border bg-bg px-3 text-[13px] text-fg outline-none placeholder:text-fg-faint focus:border-accent"
+      />
+      <p className="mt-2 text-[12px] text-fg-faint">
+        For bots that review code from a person’s GitHub account. Piccolo shows them as bots and counts them as reviewers. Apps and
+        accounts named like a bot, such as my-review-bot, are recognized already.
+      </p>
+    </section>
   );
 }
 

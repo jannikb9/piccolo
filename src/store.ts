@@ -39,6 +39,8 @@ type State = {
   hideWhitespace: boolean;
   hideImports: boolean;
   codeTheme: CodeThemeId;
+  /** GitHub logins that review code as a bot on a person's account (see `parseLogins`). */
+  reviewBots: string[];
   /** worktreeId → set of viewed file paths */
   viewed: Record<string, PathSet>;
   /**
@@ -76,6 +78,7 @@ type State = {
   toggleHideWhitespace: () => void;
   toggleHideImports: () => void;
   setCodeTheme: (theme: CodeThemeId) => void;
+  setReviewBots: (logins: string[]) => void;
   toggleViewed: (worktreeId: string, path: string) => void;
   setCollapsed: (worktreeId: string, path: string, collapsed: boolean) => void;
   setActivePath: (path: string | null) => void;
@@ -114,6 +117,7 @@ export const useStore = create<State>()(
       hideWhitespace: false,
       hideImports: false,
       codeTheme: "github",
+      reviewBots: [],
       viewed: {},
       collapsed: {},
       activePath: null,
@@ -140,6 +144,7 @@ export const useStore = create<State>()(
       toggleHideWhitespace: () => set((s) => ({ hideWhitespace: !s.hideWhitespace })),
       toggleHideImports: () => set((s) => ({ hideImports: !s.hideImports })),
       setCodeTheme: (codeTheme) => set({ codeTheme }),
+      setReviewBots: (reviewBots) => set({ reviewBots }),
       // Like GitHub: marking a file viewed collapses it, un-marking expands it again.
       toggleViewed: (wt, path) =>
         set((s) => {
@@ -235,6 +240,7 @@ export const useStore = create<State>()(
         hideWhitespace: s.hideWhitespace,
         hideImports: s.hideImports,
         codeTheme: s.codeTheme,
+        reviewBots: s.reviewBots,
         fileTab: s.fileTab,
         seenCommits: s.seenCommits,
       }),
