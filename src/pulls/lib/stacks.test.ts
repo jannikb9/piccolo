@@ -111,6 +111,6 @@ describe("toStack", () => {
 
 describe("stackUrl", () => {
   it("is the stack's page in its repository, by the stack's number", () => {
-    expect(stackUrl("getcircuit/backend-services", { number: 5124 })).toBe("https://github.com/getcircuit/backend-services/stack/5124");
+    expect(stackUrl("acme/backend-services", { number: 5124 })).toBe("https://github.com/acme/backend-services/stack/5124");
   });
 });

@@ -56,7 +56,7 @@ each entry on one line, as both show line breaks as they are.
 
 - **New comments from agents stand out**: messages you haven't seen yet are marked New, and a "3 new comments" button over the diff takes you to the topmost one, resolved threads included; its × marks them all as read. A message counts as read after a second on screen, or when you reply in its thread. The Comments tab, the comment list and the file tree show where something is new.
 - **Agents can agree with a thumbs up**: instead of a reply that only says they agree, agents give your comment a thumbs up, shown under it with their names. Reviewing agents also answer questions in open threads, and add to or push back on other comments.
-- **Worktrees have names**: the sidebar shows a title made from the branch ("Dispatch cmdk search" for codex/dispatch-cmdk-search) above the branch. Rename… in the row's menu changes it, and agent prompts use the same name.
+- **Worktrees have names**: the sidebar shows a title made from the branch ("Sidebar cmdk search" for codex/sidebar-cmdk-search) above the branch. Rename… in the row's menu changes it, and agent prompts use the same name.
 - **Commented lines stay in the diff**: lines with an open comment no longer fold away when the worktree changes, and picking a resolved comment in the Comments list unfolds its lines. Lines you expanded in one file stay expanded when another file changes.
 
 ## 1.0.5 — 2026-10-13
@@ -64,7 +64,7 @@ each entry on one line, as both show line breaks as they are.
 - **A tidier sidebar**: worktrees no longer show commits ahead/behind or lines changed. A worktree whose GitHub pull request was closed shows a closed pull request icon, one that was merged the merged icon, and the tooltip names the pull request (needs the GitHub CLI, `gh`).
 - **No more "Too many open files"**: refreshing after creating a worktree runs far fewer git commands at once.
 - **An error instead of an empty window**: when part of the app fails to render, it shows what went wrong with Try again, Reload and Copy details, and the other panes keep working.
-- **Agent prompts start with a title**: a new agent session is named after the branch, like "Dispatch cmdk search", instead of a long first line.
+- **Agent prompts start with a title**: a new agent session is named after the branch, like "Sidebar cmdk search", instead of a long first line.
 
 ## 1.0.4 — 2026-10-12
 

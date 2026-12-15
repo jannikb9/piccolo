@@ -173,7 +173,7 @@ export type PreviewState = "ready" | "building" | "failed" | "skipped" | "unknow
 
 /** A deployment of the pull request that can be opened. */
 export type Preview = {
-  /** The app deployed: "Spoke Dispatch". */
+  /** The app deployed: "Acme Web". */
   app: string;
   /** Which one of the app's deployments: "Dev", "Prod". */
   variant: string | null;

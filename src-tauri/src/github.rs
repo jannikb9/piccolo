@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn reads_logs_of_repositories_only() {
-        assert!(is_repo("getcircuit/web-apps"));
+        assert!(is_repo("acme/web-apps"));
         assert!(is_repo("o/r.js"));
         assert!(!is_repo("o"));
         assert!(!is_repo("o/r/actions"));

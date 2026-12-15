@@ -5,7 +5,7 @@
  */
 
 export type FailedTest = {
-  /** The monorepo package whose tests failed, from Turbo's prefix: "spoke-dispatch". */
+  /** The monorepo package whose tests failed, from Turbo's prefix: "acme-web". */
   task: string | null;
   /** Vitest's project: "unit", "browser (chromium)". */
   project: string | null;
@@ -78,7 +78,7 @@ const FAIL = /^\s*FAIL\s+(.+)$/;
  * Tests that failed the same way share a block, their FAIL lines one after another, and so do a
  * retried test's attempts that failed alike; other attempts get blocks of their own. Turbo runs a
  * monorepo's packages at once and prefixes each line with its package and task
- * ("spoke-dispatch:test: "), so the lines of other packages are skipped.
+ * ("acme-web:test: "), so the lines of other packages are skipped.
  */
 function vitestFailures(lines: string[]): FailedTest[] {
   const tests: FailedTest[] = [];

@@ -253,9 +253,9 @@ mod tests {
 
     #[test]
     fn parses_pull_links() {
-        let link = "piccolo://pull?url=https%3A%2F%2Fgithub.com%2Fgetcircuit%2Fbackend-services%2Fpull%2F4697";
-        assert_eq!(parse_link(link), pull("getcircuit", "backend-services", 4697));
-        assert_eq!(parse_link(link).unwrap().url(), "https://github.com/getcircuit/backend-services/pull/4697");
+        let link = "piccolo://pull?url=https%3A%2F%2Fgithub.com%2Facme%2Fbackend-services%2Fpull%2F4697";
+        assert_eq!(parse_link(link), pull("acme", "backend-services", 4697));
+        assert_eq!(parse_link(link).unwrap().url(), "https://github.com/acme/backend-services/pull/4697");
         // Unencoded works too, as does a trailing slash or a link to a comment.
         assert_eq!(parse_link("piccolo://pull/?url=https://github.com/o/r.js/pull/1/"), pull("o", "r.js", 1));
         assert_eq!(parse_link("piccolo://pull?x=1&url=https://github.com/o/r/pull/2%23issuecomment-3"), pull("o", "r", 2));
@@ -296,21 +296,21 @@ mod tests {
     #[test]
     fn reads_github_remotes() {
         for remote in [
-            "git@github.com:getcircuit/backend-services.git",
-            "git@github-work:getcircuit/backend-services.git",
-            "https://github.com/getcircuit/backend-services",
-            "https://github.com/GetCircuit/Backend-Services.git/",
-            "https://token@github.com/getcircuit/backend-services.git",
-            "ssh://git@github.com/getcircuit/backend-services.git",
-            "ssh://git@github.com:22/getcircuit/backend-services",
+            "git@github.com:acme/backend-services.git",
+            "git@github-work:acme/backend-services.git",
+            "https://github.com/acme/backend-services",
+            "https://github.com/Acme/Backend-Services.git/",
+            "https://token@github.com/acme/backend-services.git",
+            "ssh://git@github.com/acme/backend-services.git",
+            "ssh://git@github.com:22/acme/backend-services",
         ] {
-            assert_eq!(github_slug(remote).as_deref(), Some("getcircuit/backend-services"), "{remote}");
+            assert_eq!(github_slug(remote).as_deref(), Some("acme/backend-services"), "{remote}");
         }
         for remote in [
-            "https://gitlab.com/getcircuit/backend-services.git",
+            "https://gitlab.com/acme/backend-services.git",
             "/Users/me/clones/backend-services",
             "../backend-services",
-            "git@github.com:getcircuit/backend-services/extra.git",
+            "git@github.com:acme/backend-services/extra.git",
         ] {
             assert_eq!(github_slug(remote), None, "{remote}");
         }

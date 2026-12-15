@@ -10,8 +10,8 @@ use std::path::Path;
 pub(crate) const SCHEMA: &str = "DROP TABLE IF EXISTS titles;";
 
 /// The work on `target` named like a title, after its branch without prefixes like `codex/`, or
-/// with a detached HEAD after its worktree folder without the repository's name: `Dispatch cmdk
-/// search` for `codex/dispatch-cmdk-search` or the folder `web-apps.dispatch-cmdk-search`.
+/// with a detached HEAD after its worktree folder without the repository's name: `Sidebar cmdk
+/// search` for `codex/sidebar-cmdk-search` or the folder `web-apps.sidebar-cmdk-search`.
 pub fn auto_title(target: &Target) -> String {
     let folder = |path: &str| Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let name = match &target.branch {
@@ -48,10 +48,10 @@ mod tests {
 
     #[test]
     fn titles_the_work_after_the_branch_or_worktree() {
-        assert_eq!(auto_title(&target(Some("codex/dispatch-cmdk-search"), "/src/x")), "Dispatch cmdk search");
+        assert_eq!(auto_title(&target(Some("codex/sidebar-cmdk-search"), "/src/x")), "Sidebar cmdk search");
         assert_eq!(auto_title(&target(Some("fix_login--redirect"), "/src/x")), "Fix login redirect");
         assert_eq!(auto_title(&target(Some("main"), "/src/web-apps")), "Main");
-        assert_eq!(auto_title(&target(None, "/src/web-apps.dispatch-cmdk-search")), "Dispatch cmdk search");
+        assert_eq!(auto_title(&target(None, "/src/web-apps.sidebar-cmdk-search")), "Sidebar cmdk search");
         assert_eq!(auto_title(&target(Some("feat/---"), "/src/x")), "---");
     }
 

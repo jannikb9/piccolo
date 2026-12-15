@@ -22,8 +22,8 @@ export type Worktree = {
   /** `null` when HEAD is detached. */
   branch: string | null;
   /**
-   * Its name made from the branch, shown when it has no local pull request, e.g. "Dispatch cmdk
-   * search" for `codex/dispatch-cmdk-search`.
+   * Its name made from the branch, shown when it has no local pull request, e.g. "Sidebar cmdk
+   * search" for `codex/sidebar-cmdk-search`.
    */
   autoTitle: string;
   head: string;

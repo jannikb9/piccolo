@@ -94,9 +94,9 @@ describe("deferReason", () => {
 
 describe("parsePullQuery", () => {
   it("reads links, repositories with numbers, bare numbers and titles", () => {
-    expect(parsePullQuery("https://github.com/getcircuit/web-apps/pull/4327/files")).toEqual({ kind: "exact", repo: "getcircuit/web-apps", number: 4327 });
-    expect(parsePullQuery("getcircuit/web-apps#4327")).toEqual({ kind: "exact", repo: "getcircuit/web-apps", number: 4327 });
-    expect(parsePullQuery("getcircuit/web-apps 4327")).toEqual({ kind: "exact", repo: "getcircuit/web-apps", number: 4327 });
+    expect(parsePullQuery("https://github.com/acme/web-apps/pull/4327/files")).toEqual({ kind: "exact", repo: "acme/web-apps", number: 4327 });
+    expect(parsePullQuery("acme/web-apps#4327")).toEqual({ kind: "exact", repo: "acme/web-apps", number: 4327 });
+    expect(parsePullQuery("acme/web-apps 4327")).toEqual({ kind: "exact", repo: "acme/web-apps", number: 4327 });
     expect(parsePullQuery(" web-apps 4327 ")).toEqual({ kind: "repo", name: "web-apps", number: 4327 });
     expect(parsePullQuery("web-apps#4327")).toEqual({ kind: "repo", name: "web-apps", number: 4327 });
     expect(parsePullQuery("#4327")).toEqual({ kind: "number", number: 4327 });

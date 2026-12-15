@@ -56,7 +56,7 @@ describe("news", () => {
       { ...comment("dan", "2026-01-01T10:04:00Z", "Looks good"), submittedAt: "2026-01-01T10:04:00Z" },
       { ...comment("eve", "2026-01-01T10:05:00Z", ""), submittedAt: "2026-01-01T10:05:00Z" },
     ];
-    const thread = [comment("fay", "2026-01-01T10:06:00Z"), comment("klippy", "2026-01-01T10:07:00Z", "noted", "Bot")];
+    const thread = [comment("fay", "2026-01-01T10:06:00Z"), comment("robin", "2026-01-01T10:07:00Z", "noted", "Bot")];
     const listed = pull({ listed: true, comments: { nodes: comments }, reviews: { nodes: reviews }, reviewThreads: { nodes: [{ comments: { nodes: thread } }] } });
     expect(findNews([listed], "me", SINCE).map((x) => [x.author, x.kind])).toEqual([
       ["bob", "reply"],

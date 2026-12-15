@@ -4,7 +4,7 @@ import type { Check, Comment, Preview, PreviewState } from "../types";
  * Where a pull request's preview deployments come from, best first:
  *
  * 1. Tables of links that bots post (a GitHub Action listing each app's preview, say): one
- *    preview per linked cell, named by its row and column ("Spoke Dispatch", "Dev").
+ *    preview per linked cell, named by its row and column ("Acme Web", "Dev").
  * 2. Vercel's comment, which carries every project's preview URL and build status as data.
  *    Without it, Vercel's commit statuses still say how each project's build went.
  * 3. GitHub deployments with an environment URL.
