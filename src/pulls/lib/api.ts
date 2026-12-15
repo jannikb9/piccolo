@@ -6,7 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 
 export const isTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-let pausedUntil = 0;
+let pausedAt = 0;
 let strikes = 0;
 
 /**
@@ -17,8 +17,8 @@ let strikes = 0;
  * for, are always sent.
  */
 async function politely<T>(ask: () => Promise<T>): Promise<T> {
-  if (Date.now() < pausedUntil) {
-    const at = new Date(pausedUntil).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (Date.now() < pausedAt) {
+    const at = new Date(pausedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     throw new Error(`GitHub's rate limit was reached; Piccolo asks again at ${at}`);
   }
   try {
@@ -28,13 +28,41 @@ async function politely<T>(ask: () => Promise<T>): Promise<T> {
   } catch (e) {
     const message = e instanceof Error ? e.message : String(e);
     // Several reads under way fail together: they count once.
-    if (/rate limit/i.test(message) && Date.now() >= pausedUntil) {
-      pausedUntil = Date.now() + Math.min(60_000 * 2 ** strikes, 15 * 60_000);
+    if (/rate limit/i.test(message) && Date.now() >= pausedAt) {
+      pausedAt = Date.now() + Math.min(60_000 * 2 ** strikes, 15 * 60_000);
       strikes++;
     }
     throw e instanceof Error ? e : new Error(message);
   }
 }
+
+/** Until when Piccolo asks GitHub nothing, its rate limit having been reached; 0 when it asks. */
+export const pausedUntil = (now = Date.now()) => (now < pausedAt ? pausedAt : 0);
+
+/** GitHub's `rateLimit`, which an answer can carry for free. */
+export type RawBudget = { remaining: number; limit: number; resetAt: string };
+
+let budget: { remaining: number; limit: number; resetAt: number } | null = null;
+
+/** Keeps what an answer said is left of the hour's allowance. */
+export function noteBudget(raw: RawBudget | null | undefined) {
+  if (raw && raw.limit > 0) budget = { remaining: raw.remaining, limit: raw.limit, resetAt: Date.parse(raw.resetAt) };
+}
+
+/**
+ * How much of GitHub's hourly allowance is left, which everything using the account shares: "low"
+ * under a fifth, "out" under a twentieth, when what's left is for what someone asks for. GitHub's
+ * count wavers by some hundred points between answers, so the lines are drawn well apart. Unknown
+ * until an answer said, and again once the hour it counted is over, it's "ok".
+ */
+export function budgetLeft(now = Date.now()): "ok" | "low" | "out" {
+  if (!budget || now >= budget.resetAt) return "ok";
+  const left = budget.remaining / budget.limit;
+  return left < 0.05 ? "out" : left < 0.2 ? "low" : "ok";
+}
+
+/** When the hour GitHub counts is over and the allowance is whole again, if an answer said. */
+export const budgetResetAt = () => budget?.resetAt ?? null;
 
 /**
  * Runs a GitHub GraphQL query with the `gh` CLI's account and returns its `data`. In a plain

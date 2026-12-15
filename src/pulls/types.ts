@@ -240,6 +240,8 @@ export type PullDetail = {
   checkState: RollupState | null;
   previews: Preview[];
   stack: Stack | null;
+  /** What it was when read, to compare with what GitHub has later: see `toPulse`. */
+  pulse: string;
 };
 
 /** A pull request or issue a comment links to, as GitHub shows it in place of the link. */

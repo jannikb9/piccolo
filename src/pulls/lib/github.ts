@@ -25,7 +25,7 @@ import type {
   StackLayer,
   Thread,
 } from "../types";
-import { githubQuery, githubRest } from "./api";
+import { githubQuery, githubRest, noteBudget, type RawBudget } from "./api";
 import { toActor, type RawActor } from "./bots";
 import { findPreviews, type RawDeployment } from "./previews";
 import { parsePullQuery } from "./pullQuery";
@@ -355,11 +355,43 @@ export function groupPullLists(data: ListResponse): PullLists {
 const COMMENT = `id author { ${ACTOR} } body bodyHTML createdAt url isMinimized
   reactionGroups { content viewerHasReacted reactors { totalCount } }`;
 
-const DETAIL_QUERY = `
+/**
+ * What tells that a pull request changed, for one of GitHub's points: its state and head commit,
+ * whether it can merge, every check's and deployment's state, and its threads resolved or not.
+ * `updatedAt` covers the rest (comments, reviews, labels, a new title). The whole pull request is
+ * read with the same fields, so what's shown and a pulse read later compare.
+ */
+const PULSE_FIELDS = `
+  fragment PulseFields on PullRequest {
+    updatedAt state isDraft headRefOid mergeable mergeStateStatus reviewDecision viewerCanUpdateBranch
+    reviewThreads(first: 100) { nodes { isResolved } }
+    commits(last: 1) { nodes { commit {
+      oid
+      deployments(first: 50) { nodes { state latestStatus { state } } }
+      statusCheckRollup { state contexts(first: 100) { nodes {
+        __typename
+        ... on CheckRun { id status conclusion }
+        ... on StatusContext { id state }
+      } } }
+    } } }
+  }`;
+
+/** What's left of GitHub's hourly allowance comes with an answer for free. */
+const BUDGET = "rateLimit { remaining limit resetAt }";
+
+const PULSE_QUERY = `${PULSE_FIELDS}
 query($owner: String!, $name: String!, $number: Int!) {
+  ${BUDGET}
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { ...PulseFields } }
+}`;
+
+const DETAIL_QUERY = `${PULSE_FIELDS}
+query($owner: String!, $name: String!, $number: Int!) {
+  ${BUDGET}
   viewer { id login avatarUrl(size: 64) }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
+      ...PulseFields
       id number title url body bodyHTML state isDraft createdAt updatedAt
       repository { nameWithOwner viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod
         squashMergeCommitTitle squashMergeCommitMessage mergeCommitTitle mergeCommitMessage }
@@ -454,6 +486,7 @@ export type RawDetail = {
     mergeCommitMessage: CommitMessages["mergeBody"];
   };
   headRefName: string;
+  headRefOid: string;
   headRepositoryOwner: { login: string } | null;
   baseRefName: string;
   additions: number;
@@ -536,14 +569,71 @@ export function toStack(raw: RawStack | null | undefined, entry: { position: num
 
 export async function fetchPullDetail(repo: string, number: number): Promise<PullDetail> {
   const [owner, name] = repo.split("/");
-  const data = await githubQuery<{ viewer: PullDetail["viewer"]; repository: { pullRequest: RawDetail | null } | null }>(DETAIL_QUERY, {
-    owner,
-    name,
-    number,
-  });
+  const data = await githubQuery<{ rateLimit?: RawBudget | null; viewer: PullDetail["viewer"]; repository: { pullRequest: RawDetail | null } | null }>(
+    DETAIL_QUERY,
+    { owner, name, number },
+  );
+  noteBudget(data.rateLimit);
   const raw = data.repository?.pullRequest;
   if (!raw) throw new Error(`${repo}#${number} wasn't found`);
   return toDetail(raw, data.viewer);
+}
+
+/** The fields of `PULSE_FIELDS`, which the whole pull request has too. */
+export type RawPulse = {
+  updatedAt: string;
+  state: string;
+  isDraft: boolean;
+  headRefOid: string;
+  mergeable: string;
+  mergeStateStatus: string;
+  reviewDecision: string | null;
+  viewerCanUpdateBranch: boolean;
+  reviewThreads: { nodes: { isResolved: boolean }[] };
+  commits: {
+    nodes: {
+      commit: {
+        oid: string;
+        deployments: { nodes: { state: string; latestStatus: { state: string } | null }[] };
+        statusCheckRollup: {
+          state: string;
+          contexts: { nodes: ({ __typename: "CheckRun"; id: string; status: string; conclusion: string | null } | { __typename: "StatusContext"; id: string; state: string })[] };
+        } | null;
+      };
+    }[];
+  };
+};
+
+/** A pull request's pulse: equal for as long as nothing that's shown of it changed. */
+export function toPulse(raw: RawPulse): string {
+  const commit = raw.commits.nodes[0]?.commit;
+  const checks = (commit?.statusCheckRollup?.contexts.nodes ?? []).map((c) => (c.__typename === "CheckRun" ? `${c.id}:${c.status}:${c.conclusion}` : `${c.id}:${c.state}`));
+  return JSON.stringify([
+    raw.updatedAt,
+    raw.state,
+    raw.isDraft,
+    raw.headRefOid,
+    raw.mergeable,
+    raw.mergeStateStatus,
+    raw.reviewDecision,
+    raw.viewerCanUpdateBranch,
+    raw.reviewThreads.nodes.length,
+    raw.reviewThreads.nodes.filter((t) => t.isResolved).length,
+    commit?.oid ?? null,
+    commit?.statusCheckRollup?.state ?? null,
+    // In any order: GitHub needn't list them the same way twice.
+    checks.sort(),
+    (commit?.deployments.nodes ?? []).map((d) => `${d.state}:${d.latestStatus?.state ?? ""}`).sort(),
+  ]);
+}
+
+/** The pull request's pulse as GitHub has it now; null if it's gone. A third of the price of reading it whole. */
+export async function fetchPullPulse(repo: string, number: number): Promise<string | null> {
+  const [owner, name] = repo.split("/");
+  const data = await githubQuery<{ rateLimit?: RawBudget | null; repository: { pullRequest: RawPulse | null } | null }>(PULSE_QUERY, { owner, name, number });
+  noteBudget(data.rateLimit);
+  const raw = data.repository?.pullRequest;
+  return raw ? toPulse(raw) : null;
 }
 
 const toComment = (c: RawComment): Comment => ({
@@ -704,6 +794,7 @@ export function toDetail(raw: RawDetail, viewer: PullDetail["viewer"]): PullDeta
     checkState: lower<RollupState>(commit?.statusCheckRollup?.state),
     previews: findPreviews(comments, checks, commit?.deployments.nodes ?? []),
     stack: toStack(raw.stack, raw.stackEntry),
+    pulse: toPulse(raw),
   };
 }
 

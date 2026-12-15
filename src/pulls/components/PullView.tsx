@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ChevronRight,
+  CircleAlert,
   Link,
   EyeOff,
   Undo2,
@@ -13,13 +14,15 @@ import {
   GitPullRequestDraft,
   Layers,
   Pencil,
+  RefreshCw,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openLink } from "../lib/api";
-import { removePull, useEditPull, usePullDetail, usePullLists } from "../lib/queries";
+import { removePull, useEditPull, usePullDetail, usePullLists, type Freshness } from "../lib/queries";
 import { useShortcut } from "../lib/shortcuts";
 import { summarizeChecks, summarizeMerge, summarizeReviews, summarizeThreads, toneText, type Tone } from "../lib/status";
 import { ago, cn, plural } from "../lib/utils";
+import { expectChange } from "../lib/watch";
 import { pullKey, useStore } from "../store";
 import type { PullDetail } from "../types";
 import { Checks } from "./Checks";
@@ -51,7 +54,7 @@ export function PullView({
   /** With the sidebar hidden, the button to show it again; the header then makes room for the traffic lights. */
   leading?: ReactNode;
 }) {
-  const detail = usePullDetail(repo, number);
+  const { detail, freshness } = usePullDetail(repo, number);
   const seen = useStore((s) => s.seen);
   const markSeen = useStore((s) => s.markSeen);
   const dismissed = useStore((s) => (detail.data ? !!s.dismissed[detail.data.id] : false));
@@ -99,6 +102,18 @@ export function PullView({
   const review = tab === "files" && pull && local.repo && local.worktree ? <PullReview repo={local.repo} worktree={local.worktree} /> : null;
   const checkOut = !local.loading && !local.worktree ? <CheckOutBanner url={url} repo={repo} added={!!local.repo} /> : null;
 
+  // A push from its worktree, by the Push button or an agent, shows on GitHub seconds later: it's waited for.
+  const unpushed = local.worktree?.unpushed;
+  const head = local.worktree?.head;
+  const hadUnpushed = useRef(unpushed);
+  useEffect(() => {
+    const pushed = !!hadUnpushed.current && unpushed === 0;
+    hadUnpushed.current = unpushed;
+    if (pushed && head && pull?.state === "open" && !sameCommit(pull.headCommit?.oid, head))
+      expectChange(key, { what: "Waiting for the push", settled: (p) => sameCommit(p.headCommit?.oid, head) });
+    // Only when what's unpushed changes: the pull request read again is no push.
+  }, [unpushed]);
+
   return (
     <main className="flex h-full min-w-0 flex-col bg-bg">
       <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
@@ -140,6 +155,7 @@ export function PullView({
           <StateBadge pull={pull} />
           <span className="truncate text-[12.5px] text-fg-subtle">{repo}</span>
           <BranchRef pull={pull} />
+          <FreshnessMark freshness={freshness} />
           {local.worktree && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
               <PullAgentActions worktree={local.worktree} />
@@ -159,14 +175,15 @@ export function PullView({
         </nav>
       )}
       <div ref={scroller} data-scroller className={cn("min-h-0 flex-1", review ? "flex flex-col" : "overflow-y-auto")}>
-        {detail.isPending ? (
-          <DetailSkeleton />
-        ) : detail.isError ? (
+        {/* Once read, it stays shown when reading it again fails: its header says so. */}
+        {!pull && detail.isError ? (
           <p className="selectable p-6 text-del">{String(detail.error.message ?? detail.error)}</p>
+        ) : !pull ? (
+          <DetailSkeleton />
         ) : (
           <RequestChangesProvider repo={local.repo} worktree={local.worktree}>
             <Detail
-              pull={detail.data}
+              pull={pull}
               since={since}
               viewer={viewer}
               tab={tab}
@@ -407,6 +424,51 @@ function Title({ pull }: { pull: PullDetail }) {
       </div>
       <PeopleAndLabels pull={pull} />
     </div>
+  );
+}
+
+/** Whether two commit ids, whole or abbreviated, are the same commit. */
+const sameCommit = (a: string | undefined, b: string) => !!a && (a.startsWith(b) || b.startsWith(a));
+
+/** "just now", "40s ago", "5m ago". */
+const sinceText = (at: number, now = Date.now()) => {
+  const seconds = Math.round((now - at) / 1000);
+  return seconds < 5 ? "just now" : seconds < 60 ? `${seconds}s ago` : ago(new Date(at).toISOString(), now);
+};
+
+/**
+ * How fresh what's shown is, and a click reads it again. It says when what's shown is known to be
+ * outdated: GitHub is still making a change (the branch being updated, a push), or couldn't be
+ * asked. It spins while the pull request is read again; taking its pulse doesn't show.
+ */
+function FreshnessMark({ freshness }: { freshness: Freshness }) {
+  const { waiting, fetching, error, budget, checkedAt } = freshness;
+  const asOf = checkedAt ? sinceText(checkedAt) : "";
+  const stopped = !waiting && (!!error || budget === "out");
+  const label = waiting ? `${waiting}…` : stopped ? "Not updating" : null;
+  const tooltip = waiting
+    ? "GitHub doesn't show it yet: Piccolo asks every few seconds."
+    : error
+      ? `${error.replace(/\.$/, "")}. What's shown is from ${asOf}. Click to try again.`
+      : budget === "out"
+        ? `Little is left of GitHub's hourly allowance, so Piccolo stopped checking by itself. What's shown is from ${asOf}. Click to read it again.`
+        : `Up to date ${asOf}${budget === "low" ? ", checking less often: GitHub's hourly allowance is running low" : ""} · click to read it again`;
+  return (
+    <Tooltip label={tooltip}>
+      <button
+        type="button"
+        aria-label={label ?? "Read it again"}
+        aria-busy={fetching || !!waiting}
+        onClick={freshness.refresh}
+        className={cn(
+          "flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-[12px] hover:bg-bg-hover",
+          stopped ? "text-warn" : waiting ? "text-fg-muted" : "text-fg-faint hover:text-fg",
+        )}
+      >
+        {stopped && !fetching ? <CircleAlert size={13} /> : <RefreshCw size={13} className={cn((fetching || waiting) && "animate-spin")} />}
+        {label && <span className="whitespace-nowrap">{label}</span>}
+      </button>
+    </Tooltip>
   );
 }
 

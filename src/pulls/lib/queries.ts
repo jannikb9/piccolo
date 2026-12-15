@@ -1,9 +1,10 @@
-import { focusManager, keepPreviousData, QueryClient, useMutation, useQueries, useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
-import { githubJobLog, githubMergeAsync, githubMutation, githubRerun, githubRest, onRefresh, onWindowFocusChanged, type MergeAsyncResult } from "./api";
+import { focusManager, keepPreviousData, QueryClient, useMutation, useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useEffect, useSyncExternalStore } from "react";
+import { budgetLeft, githubJobLog, githubMergeAsync, githubMutation, githubRerun, githubRest, onRefresh, onWindowFocusChanged, type MergeAsyncResult } from "./api";
 import { readFailures } from "./failures";
 import { addedElsewhere } from "./lists";
 import { stackBelow } from "./stacks";
+import { expectChange, expired, noteRead, pulseDelay, useWatch, watched, type Expectation } from "./watch";
 import type { MergeMessage } from "./mergeMessage";
 import { pullKey, useStore } from "../store";
 import type { Check, Comment, Label, MergeMethod, RepoLabel, PullDetail, PullLists, PullSummary, ReactionContent, Reference } from "../types";
@@ -13,6 +14,7 @@ import {
   fetchPullDetail,
   fetchPullFiles,
   fetchPullLists,
+  fetchPullPulse,
   fetchPullSummaries,
   fetchReferences,
   fetchRepoLabels,
@@ -26,8 +28,8 @@ export const queryClient = new QueryClient({
       staleTime: 30_000,
       retry: 1,
       // Little polls: GitHub's rate limit is shared with everything using the account. Coming back
-      // to Piccolo refreshes what's shown, if it's older than half a minute, and ⌥⌘R does at once.
-      // Only the open pull request is watched, while its checks run.
+      // to Piccolo refreshes the lists, if they're older than half a minute, and ⌥⌘R everything at
+      // once. Only the open pull request is watched: see `usePullDetail`.
       refetchOnWindowFocus: true,
     },
   },
@@ -39,6 +41,7 @@ focusManager.setEventListener((setFocused) => onWindowFocusChanged((focused) => 
 export const keys = {
   lists: ["lists"] as const,
   detail: (repo: string, number: number) => ["detail", repo, number] as const,
+  pulse: (repo: string, number: number) => ["pulse", repo, number] as const,
 };
 
 const LISTS_CACHE = "piccolo.pulls.lists";
@@ -80,32 +83,110 @@ export function usePullLists() {
   );
 }
 
-/** How often the open pull request is asked again while a check runs: with Piccolo in front, and behind. */
-const WATCHING = 10_000;
-const WATCHING_BEHIND = 60_000;
+/** Reads the pull request whole, notes what it says about how soon to look again, and shows its CI in the lists. */
+async function readDetail(repo: string, number: number): Promise<PullDetail> {
+  const pull = noteRead(pullKey({ repo, number }), await fetchPullDetail(repo, number));
+  // It was just read: its pulse isn't taken again until the next one is due.
+  queryClient.setQueryData(keys.pulse(repo, number), pull.pulse);
+  showChecksInLists(pull);
+  return pull;
+}
 
 /**
- * The pull request that's open. GitHub can't tell Piccolo when a check finishes, so while one runs it
- * asks again every 10 seconds (every minute while Piccolo is behind), and not at all once none does.
- * Each costs 3 of GitHub's 5,000 points an hour, and no search: about 1,100 an hour while watching.
+ * How often one pulse has the pull request read again. Once is the rule; GitHub's servers can lag
+ * behind each other for a moment, so it's read again a second time, and then taken for a pulse
+ * that what's read doesn't match, not to read it for every pulse.
  */
-export function usePullDetail(repo: string | null, number: number | null) {
-  return useQuery({
+const READS_PER_PULSE = 2;
+const readFor = new Map<string, { pulse: string; times: number }>();
+
+/**
+ * Takes the pull request's pulse, and has it read whole again if that isn't the one of what's
+ * shown, or if a change that was waited for never showed.
+ */
+async function readPulse(repo: string, number: number): Promise<string | null> {
+  const pulse = await fetchPullPulse(repo, number);
+  const key = pullKey({ repo, number });
+  const detail = keys.detail(repo, number);
+  const shown = queryClient.getQueryData<PullDetail>(detail);
+  const gaveUp = expired(key);
+  if (!shown || pulse === null || queryClient.isFetching({ queryKey: detail })) return pulse;
+  const before = readFor.get(key);
+  const times = before?.pulse === pulse ? before.times : 0;
+  if (gaveUp || (pulse !== shown.pulse && times < READS_PER_PULSE)) {
+    readFor.set(key, { pulse, times: times + 1 });
+    void queryClient.refetchQueries({ queryKey: detail });
+  }
+  return pulse;
+}
+
+/** Whether Piccolo is in front; re-renders when that changes. */
+function useFocused() {
+  return useSyncExternalStore(
+    (changed) => focusManager.subscribe(changed),
+    () => focusManager.isFocused(),
+  );
+}
+
+/** How fresh the pull request shown is, for its header to say. */
+export type Freshness = {
+  /** What GitHub is doing that doesn't show yet ("Updating the branch"): what's shown is outdated until it does. */
+  waiting: string | null;
+  /** Whether it's being read again. */
+  fetching: boolean;
+  /** Why it couldn't be read again, or its pulse taken: what's shown may be outdated. */
+  error: string | null;
+  /** When it was last as GitHub had it, in epoch ms; 0 before it was read. */
+  checkedAt: number;
+  /** How much of GitHub's allowance is left: with "low" it's checked less often, with "out" not at all. */
+  budget: "ok" | "low" | "out";
+  /** Reads it again now. */
+  refresh: () => void;
+};
+
+/**
+ * The pull request that's open, and how fresh it is. GitHub can't tell Piccolo when it changes, so
+ * Piccolo takes its pulse, and reads it again when that changed: every 30 seconds in front, every
+ * 10 while a check runs, every few seconds while a change someone made or a push is yet to show,
+ * and far less while Piccolo is behind (see `pulseDelay`). Coming back to Piccolo takes it at once.
+ */
+export function usePullDetail(repo: string | null, number: number | null): { detail: UseQueryResult<PullDetail>; freshness: Freshness } {
+  const key = pullKey({ repo: repo ?? "", number: number ?? 0 });
+  const detail = useQuery({
     queryKey: keys.detail(repo ?? "", number ?? 0),
-    queryFn: async () => {
-      const pull = await fetchPullDetail(repo!, number!);
-      showChecksInLists(pull);
-      return pull;
-    },
+    queryFn: () => readDetail(repo!, number!),
     enabled: !!repo && !!number,
-    refetchInterval: (query) =>
-      query.state.data?.state === "open" && query.state.data.checks.some((c) => c.status === "pending")
-        ? focusManager.isFocused()
-          ? WATCHING
-          : WATCHING_BEHIND
-        : false,
-    refetchIntervalInBackground: true,
+    // Coming back takes its pulse instead.
+    refetchOnWindowFocus: false,
   });
+  // How long until the next pulse is worked out again when either changes, and after every pulse.
+  const focused = useFocused();
+  const expecting: Expectation | undefined = useWatch((s) => s.expecting[key]);
+  const pulse = useQuery({
+    queryKey: keys.pulse(repo ?? "", number ?? 0),
+    queryFn: () => readPulse(repo!, number!),
+    enabled: detail.data?.state === "open",
+    staleTime: 5_000,
+    refetchOnMount: false,
+    refetchInterval: () => {
+      const shown = queryClient.getQueryData<PullDetail>(keys.detail(repo ?? "", number ?? 0));
+      return shown ? pulseDelay(watched(key, shown, focused)) : false;
+    },
+    refetchIntervalInBackground: true,
+    retry: false,
+  });
+  const failed = (detail.data && detail.error) || pulse.error;
+  return {
+    detail,
+    freshness: {
+      waiting: expecting?.what ?? null,
+      fetching: detail.isRefetching,
+      error: failed ? (failed.message ?? String(failed)) : null,
+      checkedAt: Math.max(detail.dataUpdatedAt, pulse.dataUpdatedAt),
+      budget: budgetLeft(),
+      refresh: () => void detail.refetch(),
+    },
+  };
 }
 
 /** How long a pull request seen merged is listed so while GitHub's search doesn't know. */
@@ -197,7 +278,7 @@ export function addPullByKey(key: string) {
 export async function listOpenedPull(key: string, notBefore = 0) {
   const [repo, number] = key.split("#");
   const viewer = queryClient.getQueryData<PullLists>(keys.lists)?.viewer;
-  void queryClient.prefetchQuery({ queryKey: keys.detail(repo, Number(number)), queryFn: () => fetchPullDetail(repo, Number(number)) });
+  void queryClient.prefetchQuery({ queryKey: keys.detail(repo, Number(number)), queryFn: () => readDetail(repo, Number(number)) });
   const [[pull]] = await Promise.all([
     viewer ? fetchPullSummaries([key], viewer).catch(() => []) : [],
     new Promise((done) => setTimeout(done, notBefore)),
@@ -340,29 +421,40 @@ export function useRepoLabels(repo: string, applied: Label[], enabled: boolean) 
  * Changes a pull request on GitHub, showing the change at once: `apply` edits what's shown, which
  * goes back if GitHub refuses. With `confirmed` it's shown only once GitHub made it, for a button that
  * shows its progress itself and would be gone at once. The pull request and the lists are fetched
- * again either way.
+ * again either way. GitHub may take a while to show a change it accepted: `expect` says when it
+ * does (and what GitHub is doing meanwhile, for the header), and until then the change stays as
+ * `apply` shows it, with GitHub asked every few seconds.
  */
 function useChange<V>(
   pull: PullDetail,
   send: (vars: V) => Promise<void>,
   apply: (pull: PullDetail, vars: V) => PullDetail,
-  { confirmed = false }: { confirmed?: boolean } = {},
+  {
+    confirmed = false,
+    expect,
+  }: {
+    confirmed?: boolean;
+    /** `before` is the pull request as it was when the change was asked for. */
+    expect?: (vars: V, before: PullDetail) => { what?: string; settled: Expectation["settled"] } | null;
+  } = {},
 ) {
   const key = keys.detail(pull.repo, pull.number);
   return useMutation({
     mutationFn: send,
     onMutate: async (vars: V) => {
-      if (confirmed) return {};
+      if (confirmed) return { before: queryClient.getQueryData<PullDetail>(key) };
       await queryClient.cancelQueries({ queryKey: key });
       const before = queryClient.getQueryData<PullDetail>(key);
       if (before) queryClient.setQueryData(key, apply(before, vars));
       return { before };
     },
-    onSuccess: (_done, vars) => {
+    onSuccess: (_done, vars, context) => {
       if (confirmed) queryClient.setQueryData<PullDetail>(key, (p) => p && apply(p, vars));
+      const expected = expect?.(vars, context.before ?? pull);
+      if (expected) expectChange(pullKey(pull), { ...expected, hold: (p) => apply(p, vars) });
     },
     onError: (_error, _vars, context) => {
-      if (context?.before) queryClient.setQueryData(key, context.before);
+      if (!confirmed && context?.before) queryClient.setQueryData(key, context.before);
     },
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: key });
@@ -429,14 +521,24 @@ export function usePullAction(pull: PullDetail) {
       state: action === "close" ? "closed" : action === "reopen" ? "open" : p.state,
       canUpdateBranch: action === "updateMerge" || action === "updateRebase" ? false : p.canUpdateBranch,
     }),
-    { confirmed: true },
+    {
+      confirmed: true,
+      expect: (action, before) => {
+        // GitHub updates the branch in the background: its new commit, and then its checks, show seconds later.
+        if (action === "updateMerge" || action === "updateRebase")
+          return { what: "Updating the branch", settled: (p) => p.headCommit?.oid !== before.headCommit?.oid };
+        const draft = action === "markReady" ? false : action === "convertToDraft" ? true : null;
+        if (draft !== null) return { settled: (p) => p.draft === draft };
+        return { settled: (p) => p.state === (action === "close" ? "closed" : "open") };
+      },
+    },
   );
 }
 
 /**
  * Reruns failed GitHub Actions jobs: one, with the jobs that need it, or every failed job of the
- * workflow runs they're in. They show as running once GitHub has them; it takes a few seconds to
- * start them, so the pull request is fetched again a little later.
+ * workflow runs they're in. They show as running at once; GitHub takes a few seconds to start
+ * them, and is asked every few until it has.
  */
 export function useRerun(pull: PullDetail) {
   const key = keys.detail(pull.repo, pull.number);
@@ -447,15 +549,16 @@ export function useRerun(pull: PullDetail) {
     },
     onSuccess: async (_done, { checks }) => {
       const ids = new Set(checks.map((c) => c.id));
+      // A job run again is a new check, or the same one running: either way none of these is finished any more.
+      const finished = (c: Check) => ids.has(c.id) && c.status !== "pending";
+      const hold = (p: PullDetail): PullDetail =>
+        p.checks.some(finished)
+          ? { ...p, checkState: "pending", checks: p.checks.map((c) => (finished(c) ? { ...c, status: "pending", startedAt: null, completedAt: null } : c)) }
+          : p;
+      expectChange(pullKey(pull), { what: checks.length > 1 ? "Starting the jobs" : "Starting the job", settled: (p) => !p.checks.some(finished), hold });
       await queryClient.cancelQueries({ queryKey: key });
-      queryClient.setQueryData<PullDetail>(
-        key,
-        (p) => p && { ...p, checks: p.checks.map((c) => (ids.has(c.id) ? { ...c, status: "pending", startedAt: null, completedAt: null } : c)) },
-      );
-      setTimeout(() => {
-        queryClient.invalidateQueries({ queryKey: key });
-        queryClient.invalidateQueries({ queryKey: keys.lists });
-      }, 5_000);
+      queryClient.setQueryData<PullDetail>(key, (p) => p && hold(p));
+      queryClient.invalidateQueries({ queryKey: keys.lists });
     },
   });
 }
@@ -482,7 +585,7 @@ export function useMerge(pull: PullDetail) {
       showMergedInLists({ ...pull, state: "merged" });
     },
     (p) => ({ ...p, state: "merged" }),
-    { confirmed: true },
+    { confirmed: true, expect: () => ({ settled: (p) => p.state === "merged" }) },
   );
 }
 

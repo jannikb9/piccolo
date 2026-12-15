@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { groupPullLists, toCheck, toReference } from "./github";
+import { groupPullLists, toCheck, toPulse, toReference, type RawPulse } from "./github";
 
 const pull = (id: string, updatedAt: string) => ({
   id,
@@ -75,5 +75,45 @@ describe("toReference", () => {
     expect(toReference(issue).state).toBe("not_planned");
     expect(toReference({ ...issue, stateReason: "COMPLETED" }).state).toBe("completed");
     expect(toReference({ ...issue, state: "OPEN", stateReason: null })).toMatchObject({ kind: "issue", state: "open" });
+  });
+});
+
+describe("a pull request's pulse", () => {
+  const raw = (over: Partial<RawPulse> = {}, checks: RawPulse["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = null): RawPulse => ({
+    updatedAt: "2026-01-01T00:00:00Z",
+    state: "OPEN",
+    isDraft: false,
+    headRefOid: "a1",
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "BLOCKED",
+    reviewDecision: null,
+    viewerCanUpdateBranch: false,
+    reviewThreads: { nodes: [{ isResolved: false }] },
+    commits: { nodes: [{ commit: { oid: "a1", deployments: { nodes: [] }, statusCheckRollup: checks } }] },
+    ...over,
+  });
+  const run = (id: string, status: string, conclusion: string | null = null) => ({ __typename: "CheckRun" as const, id, status, conclusion });
+  const rollup = (...nodes: ReturnType<typeof run>[]) => ({ state: "PENDING", contexts: { nodes } });
+
+  it("is the same for the same state, in whatever order GitHub lists its checks", () => {
+    const a = toPulse(raw({}, rollup(run("c1", "IN_PROGRESS"), run("c2", "COMPLETED", "SUCCESS"))));
+    const b = toPulse(raw({}, rollup(run("c2", "COMPLETED", "SUCCESS"), run("c1", "IN_PROGRESS"))));
+    expect(a).toBe(b);
+    // What the whole pull request has besides doesn't count.
+    expect(toPulse({ ...raw({}, rollup(run("c1", "IN_PROGRESS"), run("c2", "COMPLETED", "SUCCESS"))), title: "Another" } as RawPulse)).toBe(a);
+  });
+
+  it("changes with a check, a push, a comment, a resolved thread and whether it can merge", () => {
+    const before = toPulse(raw({}, rollup(run("c1", "IN_PROGRESS"))));
+    const changes: RawPulse[] = [
+      raw({}, rollup(run("c1", "COMPLETED", "FAILURE"))),
+      raw({}, rollup(run("c1", "IN_PROGRESS"), run("c2", "QUEUED"))),
+      raw({ headRefOid: "b2" }, rollup(run("c1", "IN_PROGRESS"))),
+      raw({ updatedAt: "2026-01-01T00:00:05Z" }, rollup(run("c1", "IN_PROGRESS"))),
+      raw({ reviewThreads: { nodes: [{ isResolved: true }] } }, rollup(run("c1", "IN_PROGRESS"))),
+      raw({ mergeStateStatus: "BEHIND", viewerCanUpdateBranch: true }, rollup(run("c1", "IN_PROGRESS"))),
+      raw({}, null),
+    ];
+    for (const changed of changes) expect(toPulse(changed)).not.toBe(before);
   });
 });

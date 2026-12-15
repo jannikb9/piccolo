@@ -95,10 +95,10 @@ export function PullList({ local }: { local?: ReactNode }) {
       {/* Rows slide to where they're listed now; another filter or range shows at once. */}
       <div ref={list} data-motion-view={`${filter}\n${mergedRange}`} className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {local}
+        {/* Once read, the lists stay shown when reading them again fails, with why above them. */}
+        {lists.isError && <p className={cn("selectable px-2 pt-2 text-[12.5px]", arranged ? "pb-1 text-warn" : "text-del")}>{String(lists.error.message ?? lists.error)}</p>}
         {lists.isPending ? (
           <ListSkeleton />
-        ) : lists.isError ? (
-          <p className="selectable px-2 pt-2 text-[12.5px] text-del">{String(lists.error.message ?? lists.error)}</p>
         ) : (
           arranged && (
             <>
