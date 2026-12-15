@@ -338,17 +338,28 @@ export function useRepoLabels(repo: string, applied: Label[], enabled: boolean) 
 
 /**
  * Changes a pull request on GitHub, showing the change at once: `apply` edits what's shown, which
- * goes back if GitHub refuses. The pull request and the lists are fetched again either way.
+ * goes back if GitHub refuses. With `confirmed` it's shown only once GitHub made it, for a button that
+ * shows its progress itself and would be gone at once. The pull request and the lists are fetched
+ * again either way.
  */
-function useChange<V>(pull: PullDetail, send: (vars: V) => Promise<void>, apply: (pull: PullDetail, vars: V) => PullDetail) {
+function useChange<V>(
+  pull: PullDetail,
+  send: (vars: V) => Promise<void>,
+  apply: (pull: PullDetail, vars: V) => PullDetail,
+  { confirmed = false }: { confirmed?: boolean } = {},
+) {
   const key = keys.detail(pull.repo, pull.number);
   return useMutation({
     mutationFn: send,
     onMutate: async (vars: V) => {
+      if (confirmed) return {};
       await queryClient.cancelQueries({ queryKey: key });
       const before = queryClient.getQueryData<PullDetail>(key);
       if (before) queryClient.setQueryData(key, apply(before, vars));
       return { before };
+    },
+    onSuccess: (_done, vars) => {
+      if (confirmed) queryClient.setQueryData<PullDetail>(key, (p) => p && apply(p, vars));
     },
     onError: (_error, _vars, context) => {
       if (context?.before) queryClient.setQueryData(key, context.before);
@@ -418,6 +429,7 @@ export function usePullAction(pull: PullDetail) {
       state: action === "close" ? "closed" : action === "reopen" ? "open" : p.state,
       canUpdateBranch: action === "updateMerge" || action === "updateRebase" ? false : p.canUpdateBranch,
     }),
+    { confirmed: true },
   );
 }
 
@@ -470,6 +482,7 @@ export function useMerge(pull: PullDetail) {
       showMergedInLists({ ...pull, state: "merged" });
     },
     (p) => ({ ...p, state: "merged" }),
+    { confirmed: true },
   );
 }
 

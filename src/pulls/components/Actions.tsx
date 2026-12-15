@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, RefreshCcw, RotateCcw, Send } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, RefreshCcw, RotateCcw, Send, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { mergeMessage, type MergeMessage } from "../lib/mergeMessage";
 import { useMerge, usePullAction, usePullCommits, type PullAction } from "../lib/queries";
@@ -10,32 +10,20 @@ import { cn, plural } from "../lib/utils";
 import type { MergeMethod, PullDetail, StackLayer } from "../types";
 import { Tooltip } from "./ui";
 
-const PENDING: Record<PullAction, string> = {
-  markReady: "Marking ready…",
-  convertToDraft: "Converting to draft…",
-  close: "Closing…",
-  reopen: "Reopening…",
-  updateMerge: "Updating branch…",
-  updateRebase: "Rebasing branch…",
-};
-
-const MERGE: Record<MergeMethod, { label: string; bypass: string; pending: string; detail: (pull: PullDetail) => string }> = {
+const MERGE: Record<MergeMethod, { label: string; bypass: string; detail: (pull: PullDetail) => string }> = {
   MERGE: {
     label: "Merge",
     bypass: "Bypass and merge",
-    pending: "Merging…",
     detail: (p) => `Merges its ${plural(p.commitCount, "commit")} into ${p.baseRef} with a merge commit.`,
   },
   SQUASH: {
     label: "Squash and merge",
     bypass: "Bypass and squash",
-    pending: "Squashing and merging…",
     detail: (p) => `Squashes its ${plural(p.commitCount, "commit")} into one on ${p.baseRef}.`,
   },
   REBASE: {
     label: "Rebase and merge",
     bypass: "Bypass and rebase",
-    pending: "Rebasing and merging…",
     detail: (p) => `Adds its ${plural(p.commitCount, "commit")} onto ${p.baseRef}, one by one.`,
   },
 };
@@ -72,7 +60,8 @@ export function Actions({ pull }: { pull: PullDetail }) {
   const open = pull.state === "open";
   const busy = action.isPending || merge.isPending;
   const error = action.error ?? merge.error;
-  const pending = action.isPending ? PENDING[action.variables] : merge.isPending ? MERGE[merge.variables.method].pending : null;
+  /** The change being made: its button spins, and all of them wait. */
+  const running = action.isPending ? action.variables : null;
   const canReady = open && pull.draft && pull.canEdit;
   const canReopen = pull.state === "closed" && pull.canEdit;
   const { canMerge, canBypass, below } = mergeability(pull);
@@ -83,6 +72,7 @@ export function Actions({ pull }: { pull: PullDetail }) {
       below={below}
       bypass={canBypass}
       disabled={busy}
+      loading={merge.isPending}
       onMerge={(method, message) => merge.mutate({ method, message, bypass: canBypass })}
     />
   );
@@ -98,35 +88,34 @@ export function Actions({ pull }: { pull: PullDetail }) {
           </span>
         </Tooltip>
       )}
-      {pending && (
-        <span className="flex items-center gap-1.5 text-[12px] text-fg-subtle">
-          <LoaderCircle size={13} className="animate-spin" />
-          {pending}
-        </span>
-      )}
       {/* A bypass is the secondary way, left of Update branch; a merge GitHub allows is the main one, on the right. */}
       {canBypass && mergeButton}
-      {open && pull.canUpdateBranch && <UpdateBranch disabled={busy} onUpdate={run} />}
+      {open && pull.canUpdateBranch && <UpdateBranch disabled={busy} loading={running === "updateMerge" || running === "updateRebase"} onUpdate={run} />}
       {!canBypass && mergeButton}
       {canReady && (
         <Tooltip label="Mark it ready for review · R">
-          <HeaderButton disabled={busy} onClick={() => run("markReady")} className="border-primary/60 text-add hover:bg-add-bg">
-            <Send size={13} />
+          <HeaderButton disabled={busy} aria-busy={running === "markReady"} onClick={() => run("markReady")} className="border-primary/60 text-add hover:bg-add-bg">
+            <ActionIcon icon={Send} loading={running === "markReady"} />
             Ready for review
           </HeaderButton>
         </Tooltip>
       )}
       {canReopen && (
         <Tooltip label="Reopen it · R">
-          <HeaderButton disabled={busy} onClick={() => run("reopen")}>
-            <RotateCcw size={13} />
+          <HeaderButton disabled={busy} aria-busy={running === "reopen"} onClick={() => run("reopen")}>
+            <ActionIcon icon={RotateCcw} loading={running === "reopen"} />
             Reopen
           </HeaderButton>
         </Tooltip>
       )}
-      {open && pull.canEdit && <MoreMenu pull={pull} disabled={busy} onRun={run} />}
+      {open && pull.canEdit && <MoreMenu pull={pull} disabled={busy} loading={running === "convertToDraft" || running === "close"} onRun={run} />}
     </span>
   );
+}
+
+/** A button's icon, or a spinner in its place while what it does is under way, so the button keeps its size. */
+function ActionIcon({ icon: Icon, loading, size = 13 }: { icon: LucideIcon; loading: boolean; size?: number }) {
+  return loading ? <LoaderCircle size={size} className="animate-spin" /> : <Icon size={size} />;
 }
 
 function HeaderButton({ children, className, ...props }: { children: ReactNode; className?: string } & ComponentProps<"button">) {
@@ -134,7 +123,7 @@ function HeaderButton({ children, className, ...props }: { children: ReactNode; 
     <button
       type="button"
       className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[12.5px] font-medium text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50",
+        "inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[12.5px] font-medium text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50 aria-busy:opacity-100",
         className,
       )}
       {...props}
@@ -158,6 +147,7 @@ function MergeButton({
   below,
   bypass,
   disabled,
+  loading,
   onMerge,
 }: {
   pull: PullDetail;
@@ -165,6 +155,7 @@ function MergeButton({
   below: StackLayer[];
   bypass: boolean;
   disabled: boolean;
+  loading: boolean;
   onMerge: (method: MergeMethod, message: MergeMessage | null) => void;
 }) {
   const [method, setMethod] = useState(pull.mergeMethods[0]);
@@ -178,10 +169,11 @@ function MergeButton({
         <button
           type="button"
           disabled={disabled}
+          aria-busy={loading}
           onClick={() => setConfirming(true)}
-          className={cn("flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium whitespace-nowrap disabled:opacity-50", hover)}
+          className={cn("flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium whitespace-nowrap disabled:opacity-50 aria-busy:opacity-100", hover)}
         >
-          <GitMerge size={13} />
+          <ActionIcon icon={GitMerge} loading={loading} />
           {bypass ? MERGE[method].bypass : MERGE[method].label}
         </button>
       </Tooltip>
@@ -330,7 +322,7 @@ function MergeDialog({
 }
 
 /** GitHub's "Update branch": a merge commit by default, or a rebase from its menu. */
-function UpdateBranch({ disabled, onUpdate }: { disabled: boolean; onUpdate: (a: PullAction) => void }) {
+function UpdateBranch({ disabled, loading, onUpdate }: { disabled: boolean; loading: boolean; onUpdate: (a: PullAction) => void }) {
   const [open, setOpen] = useState(false);
   useShortcut("U", () => setOpen((o) => !o), !disabled);
   return (
@@ -339,10 +331,11 @@ function UpdateBranch({ disabled, onUpdate }: { disabled: boolean; onUpdate: (a:
         <button
           type="button"
           disabled={disabled}
+          aria-busy={loading}
           onClick={() => onUpdate("updateMerge")}
-          className="flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium whitespace-nowrap text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50"
+          className="flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium whitespace-nowrap text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50 aria-busy:opacity-100"
         >
-          <RefreshCcw size={13} />
+          <ActionIcon icon={RefreshCcw} loading={loading} />
           Update branch
         </button>
       </Tooltip>
@@ -395,7 +388,7 @@ function MenuItem({ title, detail, icon, danger, onClick }: { title: string; det
 }
 
 /** Less frequent changes: back to a draft, and closing, which asks to be clicked twice. */
-function MoreMenu({ pull, disabled, onRun }: { pull: PullDetail; disabled: boolean; onRun: (a: PullAction) => void }) {
+function MoreMenu({ pull, disabled, loading, onRun }: { pull: PullDetail; disabled: boolean; loading: boolean; onRun: (a: PullAction) => void }) {
   const [open, setOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
   useEffect(() => {
@@ -414,9 +407,10 @@ function MoreMenu({ pull, disabled, onRun }: { pull: PullDetail; disabled: boole
             type="button"
             aria-label="More"
             disabled={disabled}
-            className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-50 data-[state=open]:bg-bg-active"
+            aria-busy={loading}
+            className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-50 aria-busy:opacity-100 data-[state=open]:bg-bg-active"
           >
-            <Ellipsis size={15} />
+            <ActionIcon icon={Ellipsis} loading={loading} size={15} />
           </button>
         </Popover.Trigger>
       </Tooltip>
