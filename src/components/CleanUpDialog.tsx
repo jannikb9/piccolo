@@ -66,6 +66,11 @@ function cleanUpAction(e: WorktreeEntry): "delete" | "switch" | null {
   return canSwitchBack(e) ? "switch" : null;
 }
 
+/** How many worktrees Clean Up would delete: for the sidebar's button, which asks for it once there are many. */
+export function useRemovableCount() {
+  return useWorktreeOverview().entries.filter((e) => cleanUpAction(e) === "delete").length;
+}
+
 function Content() {
   const { loading, entries } = useWorktreeOverview();
   const client = useQueryClient();

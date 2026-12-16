@@ -220,6 +220,25 @@
   }
 }
 
+/* Two small hops, for an icon asking for attention (the sidebar's clean-up button). */
+@utility animate-jump {
+  animation: jump 0.9s ease-out;
+}
+
+@keyframes jump {
+  0%,
+  45%,
+  100% {
+    transform: translateY(0);
+  }
+  20% {
+    transform: translateY(-5px) rotate(-8deg);
+  }
+  65% {
+    transform: translateY(-3px) rotate(6deg);
+  }
+}
+
 @utility sidebar-surface {
   background: var(--bg-sidebar);
 }
