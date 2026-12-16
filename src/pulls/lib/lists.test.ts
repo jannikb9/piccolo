@@ -9,10 +9,17 @@ describe("arrangePulls", () => {
   it("lists dismissed pull requests apart, filtered like the rest", () => {
     const lists: PullLists = { viewer: "me", mine: [pull("a", "Fix login"), pull("b", "Old thing")], reviewRequested: [pull("c")], involved: [], added: [], merged: [] };
     const { sections, dismissed } = arrangePulls(lists, "", { b: true, c: true });
-    expect(sections.map((s) => s.pulls.map((p) => p.id))).toEqual([["a"], [], [], [], [], []]);
+    expect(sections.map((s) => s.pulls.map((p) => p.id))).toEqual([["a"], [], [], [], []]);
     expect(dismissed.map((p) => p.id)).toEqual(["b", "c"]);
     expect(arrangePulls(lists, "old", { b: true }).dismissed.map((p) => p.id)).toEqual(["b"]);
     expect(arrangePulls(lists, "login", { b: true }).dismissed).toEqual([]);
+  });
+
+  it("lists the ones waiting for a review first under My reviews, then the others", () => {
+    const lists: PullLists = { viewer: "me", mine: [], reviewRequested: [pull("c")], involved: [pull("d", "d", [], "2026-01-05"), pull("c")], added: [], merged: [] };
+    const reviews = arrangePulls(lists, "", {}).sections.find((s) => s.key === "involved")!;
+    expect(reviews.title).toBe("My reviews");
+    expect(reviews.pulls.map((p) => p.id)).toEqual(["c", "d"]);
   });
 
   it("lists pull requests labelled prototype under Prototypes, from every list", () => {
@@ -27,7 +34,6 @@ describe("arrangePulls", () => {
     const { sections } = arrangePulls(lists, "", {});
     expect(Object.fromEntries(sections.map((s) => [s.key, s.pulls.map((p) => p.id)]))).toEqual({
       mine: ["a"],
-      reviewRequested: [],
       involved: ["d"],
       added: [],
       prototypes: ["c", "b"],

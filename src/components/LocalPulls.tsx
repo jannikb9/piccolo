@@ -24,7 +24,7 @@ export type LocalItem = WorktreeEntry & { local: NonNullable<WorktreeEntry["loca
 /** How long a local pull request moving to GitHub stays listed while the GitHub one is read. */
 const MOVE_MS = 20_000;
 
-/** How long one just opened on GitHub reads Draft before it leaves for Your pull requests. */
+/** How long one just opened on GitHub reads Draft before it leaves for My pull requests. */
 const DRAFT_MS = 700;
 
 /** A local pull request moving to GitHub: "owner/repo#number" of the GitHub one, and whether it's a draft there. */

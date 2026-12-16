@@ -4,13 +4,12 @@ type ListKey = keyof Omit<PullLists, "viewer">;
 
 /** The lists in the order they're shown, and navigated with the keyboard. */
 export const SECTIONS = [
-  { key: "mine", title: "Your pull requests", empty: "None open" },
-  { key: "reviewRequested", title: "Review requested", empty: "Nothing waiting on you" },
-  { key: "involved", title: "Involved", empty: "Nothing else" },
+  { key: "mine", title: "My pull requests", empty: "None open" },
+  { key: "involved", title: "My reviews", empty: "Nothing to review" },
   { key: "added", title: "Added", empty: "None added" },
   { key: "prototypes", title: "Prototypes", empty: "No prototypes" },
   { key: "merged", title: "Merged", empty: "None merged" },
-] as const satisfies { key: ListKey | "prototypes"; title: string; empty: string }[];
+] as const satisfies { key: Exclude<ListKey, "reviewRequested"> | "prototypes"; title: string; empty: string }[];
 
 /** How far back the Merged section goes. */
 export type MergedRange = "today" | "week";
@@ -28,7 +27,8 @@ export const isPrototype = (p: PullSummary) => p.labels.some((l) => l.name.toLow
 /**
  * The lists as shown: filtered, without dismissed pull requests, which are listed apart. Pull
  * requests added by hand are under Added while no other list has them, dismissed or not, labelled
- * prototype or not; an open one of the viewer's is with theirs, as GitHub's search lists it a
+ * prototype or not. My reviews lists the ones waiting for the viewer's review, then the others
+ * they're involved in. An open one of the viewer's is with theirs, as GitHub's search lists it a
  * little later (one just opened from a local pull request). Merged lists the viewer's merged since
  * `since` (ms), last merged first; one merged is in no other list, which may not know yet.
  */
@@ -41,8 +41,10 @@ export function arrangePulls(lists: PullLists, filter: string, dismissed: Record
   const isOwn = (p: PullSummary) => p.state === "open" && p.reasons.includes("author");
   const own = notListed.filter(isOwn);
   const mine = (own.length ? [...own, ...lists.mine].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : lists.mine).filter((p) => !mergedIds.has(p.id));
-  const shown = { ...lists, mine, reviewRequested: open(lists.reviewRequested), involved: open(lists.involved) };
-  const all = LISTS.flatMap((key) => shown[key]);
+  const requested = open(lists.reviewRequested);
+  const requestedIds = new Set(requested.map((p) => p.id));
+  const shown = { mine, involved: [...requested, ...open(lists.involved).filter((p) => !requestedIds.has(p.id))] };
+  const all = [...shown.mine, ...shown.involved];
   const listed = (pulls: PullSummary[]) => filterPulls(pulls, filter).filter((p) => !dismissed[p.id]);
   const sections = SECTIONS.map((section) => ({
     ...section,

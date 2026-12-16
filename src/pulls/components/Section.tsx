@@ -5,7 +5,7 @@ import { useStore } from "../store";
 import { Tooltip } from "./ui";
 
 /**
- * One of the sidebar's sections: a band under a line across the sidebar, with its name, and its
+ * One of the sidebar's sections: a band under a line, with its name, and its
  * count at the far end, where pointing at the header puts the button that hides the section. A
  * hidden one isn't shown at all until the Sections menu shows it again.
  */
@@ -35,7 +35,7 @@ export function Section({
   if (hidden) return null;
   return (
     <section className="border-t border-border" data-collapsed={collapsed || undefined}>
-      <div data-motion={`section:${title}`} className="group/section flex h-[34px] items-center gap-2 pr-3 pl-3.5">
+      <div data-motion={`section:${title}`} className="group/section flex h-[34px] items-center gap-2 px-1">
         <button
           type="button"
           onClick={onToggle}
@@ -63,7 +63,7 @@ export function Section({
         </Tooltip>
       </div>
       {!collapsed && (
-        <div data-motion-body className="px-2 pb-2">
+        <div data-motion-body className="pb-2">
           {children}
         </div>
       )}

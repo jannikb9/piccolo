@@ -72,8 +72,6 @@ export function PullList({ local }: { local?: ReactNode }) {
   const setMergedRange = useStore((s) => s.setMergedRange);
   const since = mergedSince(mergedRange);
   const hiddenSections = useStore((s) => s.hiddenSections);
-  const hiddenCount = Object.keys(hiddenSections).length;
-  const [menuOpen, setMenuOpen] = useState(false);
   const localCount = useLocalItems(filter).items.length;
   const arranged = useMemo(() => (lists.data ? arrangePulls(lists.data, filter, dismissedIds, since) : null), [lists.data, filter, dismissedIds, since]);
   const loaded = !!lists.data;
@@ -100,8 +98,6 @@ export function PullList({ local }: { local?: ReactNode }) {
           />
         </label>
         <SectionsMenu
-          open={menuOpen}
-          onOpenChange={setMenuOpen}
           items={[
             { key: "local", title: "Local", count: localCount, unread: false, listed: true },
             ...SECTIONS.map(({ key, title }) => {
@@ -112,11 +108,15 @@ export function PullList({ local }: { local?: ReactNode }) {
           ]}
         />
       </div>
-      {/* Rows slide to where they're listed now; another filter or range shows at once. */}
-      <div ref={list} data-motion-view={`${filter}\n${mergedRange}\n${Object.keys(hiddenSections).sort()}`} className="relative min-h-0 flex-1 overflow-y-auto pb-4">
+      {/*
+        Rows slide to where they're listed now; another filter or range shows at once. The room for
+        the scrollbar is always kept, and matched on the left, so a list growing past the sidebar's
+        height (Merged's last week) doesn't narrow the rows.
+      */}
+      <div ref={list} data-motion-view={`${filter}\n${mergedRange}\n${Object.keys(hiddenSections).sort()}`} className="relative min-h-0 flex-1 overflow-y-auto pb-4 pl-2.5 [scrollbar-gutter:stable]">
         {local}
         {/* Once read, the lists stay shown when reading them again fails, with why above them. */}
-        {lists.isError && <p className={cn("selectable border-t border-border px-4 pt-2 text-[12.5px]", arranged ? "pb-1 text-warn" : "text-del")}>{String(lists.error.message ?? lists.error)}</p>}
+        {lists.isError && <p className={cn("selectable border-t border-border px-1.5 pt-2 text-[12.5px]", arranged ? "pb-1 text-warn" : "text-del")}>{String(lists.error.message ?? lists.error)}</p>}
         {lists.isPending ? (
           <ListSkeleton />
         ) : (
@@ -191,19 +191,6 @@ export function PullList({ local }: { local?: ReactNode }) {
             </>
           )
         )}
-        {hiddenCount > 0 && (
-          <div className="border-t border-border px-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setMenuOpen(true)}
-              className="flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-[12px] text-fg-subtle hover:bg-bg-hover hover:text-fg"
-            >
-              <EyeOff size={13} />
-              {hiddenCount === 1 ? "1 section hidden" : `${hiddenCount} sections hidden`}
-              <span className="ml-auto text-accent">Show…</span>
-            </button>
-          </div>
-        )}
       </div>
     </>
   );
@@ -215,13 +202,14 @@ type SectionItem = { key: string; title: string; count: number | undefined; unre
  * Which of the sidebar's sections are shown: a checkbox for each one there is, and for each hidden
  * one. The button stays highlighted while any is hidden, so the list isn't mistaken for all of it.
  */
-function SectionsMenu({ open, onOpenChange, items }: { open: boolean; onOpenChange: (open: boolean) => void; items: SectionItem[] }) {
+function SectionsMenu({ items }: { items: SectionItem[] }) {
   const hidden = useStore((s) => s.hiddenSections);
   const toggleSection = useStore((s) => s.toggleSection);
   const showAll = useStore((s) => s.showAllSections);
-  const hiddenCount = Object.keys(hidden).length;
+  // Only sections there are: a key kept from an earlier set of sections doesn't count.
+  const hiddenCount = items.filter((item) => hidden[item.key]).length;
   return (
-    <Popover.Root open={open} onOpenChange={onOpenChange}>
+    <Popover.Root>
       <Tooltip label={hiddenCount ? `Hiding ${hiddenCount} ${hiddenCount === 1 ? "section" : "sections"}` : "Sections"}>
         <Popover.Trigger
           aria-label="Sections"
@@ -296,7 +284,7 @@ function RangeToggle({ value, onChange }: { value: MergedRange; onChange: (range
 
 function ListSkeleton() {
   return (
-    <div className="space-y-4 border-t border-border px-4 pt-3">
+    <div className="space-y-4 border-t border-border px-1.5 pt-3">
       {[0, 1, 2, 3, 4].map((i) => (
         <div key={i} className="space-y-1.5">
           <Skeleton className="h-3.5 w-4/5" />
