@@ -65,15 +65,18 @@ export function Actions({ pull }: { pull: PullDetail }) {
   const canReady = open && pull.draft && pull.canEdit;
   const canReopen = pull.state === "closed" && pull.canEdit;
   const { canMerge, canBypass, below } = mergeability(pull);
-  const mergeButton = (canMerge || canBypass) && (
+  // GitHub can't tell whether it can be merged while it merges it: read then, the button stays as it was clicked.
+  const merging = open && merge.isPending;
+  const bypass = merging ? merge.variables.bypass : canBypass;
+  const mergeButton = (canMerge || canBypass || merging) && (
     <MergeButton
       key={pull.id}
       pull={pull}
       below={below}
-      bypass={canBypass}
+      bypass={bypass}
       disabled={busy}
       loading={merge.isPending}
-      onMerge={(method, message) => merge.mutate({ method, message, bypass: canBypass })}
+      onMerge={(method, message) => merge.mutate({ method, message, bypass })}
     />
   );
   useShortcut("u", () => run("updateMerge"), open && pull.canUpdateBranch && !busy);
@@ -89,9 +92,9 @@ export function Actions({ pull }: { pull: PullDetail }) {
         </Tooltip>
       )}
       {/* A bypass is the secondary way, left of Update branch; a merge GitHub allows is the main one, on the right. */}
-      {canBypass && mergeButton}
+      {bypass && mergeButton}
       {open && pull.canUpdateBranch && <UpdateBranch disabled={busy} loading={running === "updateMerge" || running === "updateRebase"} onUpdate={run} />}
-      {!canBypass && mergeButton}
+      {!bypass && mergeButton}
       {canReady && (
         <Tooltip label="Mark it ready for review · R">
           <HeaderButton disabled={busy} aria-busy={running === "markReady"} onClick={() => run("markReady")} className="border-primary/60 text-add hover:bg-add-bg">
