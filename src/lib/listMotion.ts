@@ -6,7 +6,10 @@ import { useEffect, type RefObject } from "react";
  * that moved travels between them, raised over the others, and is tinted for a moment where it
  * lands. One that goes where it can't be seen (a collapsed section, or out of view) fades out where
  * it was, and the count of the section that took it pulses. A section opens and closes from its
- * header, at the pace what's below it slides, also when nothing is. The list never scrolls for it.
+ * header, the same way in both directions: its rows are wiped in or out as one, fading, at the pace
+ * what's below it slides. Only what's in view moves: a section longer than the list opens over the
+ * list's height, not its own, and what's below it leaves and comes back at the list's edge, so a long
+ * section takes as long, and looks the same, as a short one. The list never scrolls for it.
  *
  * What moves is marked `data-motion="<key>"`, unique in the list: rows (`motionRow`), and what
  * stands between them, such as section headers. A header's count is marked `data-motion-count`, a
@@ -33,8 +36,8 @@ export function useListMotion(list: RefObject<HTMLElement | null>) {
       width = el.offsetWidth;
       view = el.dataset.motionView;
       if (!same || before.size === 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-      move(el, before, places, from, scrolled, removedFrom(records));
-      unfold(records);
+      move(el, before, places, from, scrolled, removedFrom(records), opened(records));
+      unfold(el, records);
       fold(el, records);
     });
     observer.observe(el, { childList: true, subtree: true, characterData: true });
@@ -64,14 +67,14 @@ const EASING = "cubic-bezier(0.2, 0, 0, 1)";
 /** Where something is in the list's content (so scrolling doesn't change it), without the slide it's in. */
 type Place = { node: HTMLElement; top: number; left: number; width: number; height: number; shift: number; count: number | null };
 
-/** The slide each element is in, or was in last: how far from its place it starts. */
-const slides = new WeakMap<Element, { animation: Animation; by: number }>();
+/** The slide each element is in, or was in last: how far from its place it starts and ends. */
+const slides = new WeakMap<Element, { animation: Animation; by: number; to: number }>();
 
 /** How far from its place an element is right now, in its slide. Also for one taken out of the list since. */
 function shiftOf(node: Element) {
   const slide = slides.get(node);
   const progress = slide?.animation.effect?.getComputedTiming().progress;
-  return slide && progress != null ? slide.by * (1 - progress) : 0;
+  return slide && progress != null ? slide.by + (slide.to - slide.by) * progress : 0;
 }
 
 function measure(list: HTMLElement) {
@@ -101,12 +104,25 @@ function removedFrom(records: MutationRecord[]) {
   return parents;
 }
 
-function move(list: HTMLElement, before: Map<string, Place>, after: Map<string, Place>, from: number, to: number, removed: Map<Node, Node>) {
+/** The bodies of sections that were opened. */
+function opened(records: MutationRecord[]) {
+  return records.flatMap((record) => [...record.addedNodes].filter((node) => isBody(node) && node.isConnected));
+}
+
+function move(
+  list: HTMLElement,
+  before: Map<string, Place>,
+  after: Map<string, Place>,
+  from: number,
+  to: number,
+  removed: Map<Node, Node>,
+  unfolded: Node[],
+) {
   const height = list.clientHeight;
   const seen = (place: Place, scroll: number) => place.top + place.height > scroll && place.top < scroll + height;
   const predecessor = new Map([...successors].map(([was, is]) => [is, was]));
   const leaving: Place[] = [];
-  const sliding: { place: Place; by: number; moved: boolean }[] = [];
+  const sliding: { place: Place; by: number; end: number; moved: boolean }[] = [];
   const entering: Place[] = [];
   const taken = new Set<string>();
 
@@ -114,15 +130,22 @@ function move(list: HTMLElement, before: Map<string, Place>, after: Map<string, 
     const was = before.has(key) ? key : predecessor.get(key);
     const old = was === undefined ? undefined : before.get(was);
     if (!old) {
-      if (seen(place, to)) entering.push(place);
+      // The rows of a section that was opened come with it (`unfold`), not one by one.
+      if (seen(place, to) && !unfolded.some((body) => body.contains(place.node))) entering.push(place);
       continue;
     }
     taken.add(was!);
     // Where it was on screen, less where it is now.
     const by = old.top - from - (place.top - to);
     if (old.node === place.node) {
-      if (Math.abs(by) >= 0.5) sliding.push({ place, by: by + place.shift, moved: false });
-    } else if (seen(old, from) && seen(place, to)) sliding.push({ place, by: by + shiftOf(old.node), moved: true });
+      if (Math.abs(by) < 0.5) continue;
+      // From and to the list's edge at most: beyond it nothing shows, and the way there would only
+      // make what does show faster.
+      const top = place.top - to;
+      const within = (y: number) => Math.min(Math.max(y, -place.height), height) - top;
+      const [start, end] = [within(top + by + place.shift), within(top)];
+      if (Math.abs(start - end) >= 0.5) sliding.push({ place, by: start, end, moved: false });
+    } else if (seen(old, from) && seen(place, to)) sliding.push({ place, by: by + shiftOf(old.node), end: 0, moved: true });
     else if (seen(place, to)) entering.push(place);
     else if (seen(old, from)) leaving.push(old);
   }
@@ -133,12 +156,12 @@ function move(list: HTMLElement, before: Map<string, Place>, after: Map<string, 
   let wait = 0;
   for (const old of leaving) if (fadeOut(list, old, removed)) wait = FADE_OUT_MS - 40;
 
-  for (const { place, by, moved } of sliding) {
+  for (const { place, by, end, moved } of sliding) {
     const { node } = place;
     const duration = moved ? Math.min(460, Math.max(280, 200 + Math.abs(by) * 0.35)) : SLIDE_MS;
     slides.get(node)?.animation.cancel();
-    const slide = node.animate([{ transform: `translateY(${by}px)` }, { transform: "none" }], { duration, delay: wait, easing: EASING, fill: "backwards" });
-    slides.set(node, { animation: slide, by });
+    const slide = node.animate([{ transform: `translateY(${by}px)` }, { transform: end ? `translateY(${end}px)` : "none" }], { duration, delay: wait, easing: EASING, fill: "backwards" });
+    slides.set(node, { animation: slide, by, to: end });
     if (!moved) continue;
     // Raised over the rows it passes, then tinted where it lands.
     const surface = node.querySelector<HTMLElement>("[data-pull]") ?? node;
@@ -174,19 +197,33 @@ const folding = new WeakMap<Element, HTMLElement>();
 
 const isBody = (node: Node): node is HTMLElement => node instanceof HTMLElement && node.hasAttribute("data-motion-body");
 
-/** Reveals the body of a section that was opened, down from its header. */
-function unfold(records: MutationRecord[]) {
+/** How much of the list shows below a section's header: what its body opens into, or closes from. */
+function roomBelow(list: HTMLElement, header: Element) {
+  return list.getBoundingClientRect().top + list.clientHeight - header.getBoundingClientRect().bottom;
+}
+
+/** Reveals the body of a section that was opened, down from its header, as far as it shows. */
+function unfold(list: HTMLElement, records: MutationRecord[]) {
   for (const { target, addedNodes } of records)
     for (const body of addedNodes) {
       if (!isBody(body) || !body.isConnected) continue;
       folding.get(target as Element)?.remove();
-      body.animate([{ clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0)" }], { duration: SLIDE_MS, easing: EASING });
+      const header = (target as Element).firstElementChild;
+      const height = body.offsetHeight;
+      const shown = Math.min(height, header ? roomBelow(list, header) : height);
+      if (shown <= 0) continue;
+      const opening = [
+        { clipPath: `inset(0 0 ${height}px 0)`, opacity: 0 },
+        { clipPath: `inset(0 0 ${height - shown}px 0)`, opacity: 1 },
+      ];
+      body.animate(opening, { duration: SLIDE_MS, easing: EASING });
     }
 }
 
 /**
- * Closes the body of a section that was collapsed up to its header, with the node itself, which
- * nothing else holds any more. It's cut off at the end of what's in view, not to keep the list longer.
+ * Closes the body of a section that was collapsed up to its header, as it opened: with the node
+ * itself, which nothing else holds any more, cut off at the end of what's in view, not to keep the
+ * list longer.
  */
 function fold(list: HTMLElement, records: MutationRecord[]) {
   for (const { target: section, removedNodes } of records)
@@ -200,7 +237,7 @@ function fold(list: HTMLElement, records: MutationRecord[]) {
       const rect = header.getBoundingClientRect();
       const left = rect.left - frame.left;
       const top = rect.bottom - frame.top + list.scrollTop - by;
-      const room = list.scrollTop + list.clientHeight - top - by;
+      const room = roomBelow(list, header);
       if (room <= 0) continue;
       retire(body);
       Object.assign(body.style, { position: "absolute", top: `${top}px`, left: `${left}px`, width: `${rect.width}px`, maxHeight: `${room}px`, overflow: "hidden", pointerEvents: "none" });
@@ -208,8 +245,8 @@ function fold(list: HTMLElement, records: MutationRecord[]) {
       folding.set(section, body);
       const remove = () => body.remove();
       const closing = [
-        { height: `${body.scrollHeight}px`, transform: `translateY(${by}px)` },
-        { height: "0px", transform: "none" },
+        { height: `${Math.min(body.scrollHeight, room)}px`, opacity: 1, transform: `translateY(${by}px)` },
+        { height: "0px", opacity: 0, transform: "none" },
       ];
       body.animate(closing, { duration: SLIDE_MS, easing: EASING, fill: "forwards" }).finished.then(remove, remove);
     }
