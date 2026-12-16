@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openLink } from "../lib/api";
+import { localChanges } from "../lib/localChanges";
 import { removePull, useEditPull, usePullDetail, usePullLists, type Freshness } from "../lib/queries";
 import { useShortcut } from "../lib/shortcuts";
 import { summarizeChecks, summarizeMerge, summarizeReviews, summarizeThreads, toneText, type Tone } from "../lib/status";
@@ -129,7 +130,7 @@ export function PullView({
           <h1 className="min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg-faint">#{number}</h1>
         )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {pull && <Actions pull={pull} />}
+          {pull && <Actions pull={pull} unmerged={localChanges(local.worktree)} />}
           {pull && <span className="mx-1 h-4 w-px bg-border-subtle" />}
           {pull && removable ? (
             <IconButton label="Remove it from the list · D" onClick={toggleDismissed}>

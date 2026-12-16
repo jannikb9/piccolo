@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, RefreshCcw, RotateCcw, Send, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, RefreshCcw, RotateCcw, Send, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { mergeMessage, type MergeMessage } from "../lib/mergeMessage";
 import { useMerge, usePullAction, usePullCommits, type PullAction } from "../lib/queries";
@@ -51,9 +51,10 @@ const mergeTarget = (pull: PullDetail, below: StackLayer[]) => (below.length > 0
 /**
  * What GitHub's pull request page offers: mark it ready for review (or back to a draft), update its
  * branch with the base, merge it, close or reopen it. Shown only where GitHub lets the signed-in
- * user do it.
+ * user do it. `unmerged` is what its worktree has that GitHub doesn't (see `localChanges`): merging
+ * then takes another step.
  */
-export function Actions({ pull }: { pull: PullDetail }) {
+export function Actions({ pull, unmerged }: { pull: PullDetail; unmerged: string | null }) {
   const action = usePullAction(pull);
   const merge = useMerge(pull);
   const run = (a: PullAction) => action.mutate(a);
@@ -74,6 +75,7 @@ export function Actions({ pull }: { pull: PullDetail }) {
       pull={pull}
       below={below}
       bypass={bypass}
+      unmerged={unmerged}
       disabled={busy}
       loading={merge.isPending}
       onMerge={(method, message) => merge.mutate({ method, message, bypass })}
@@ -143,12 +145,14 @@ const mergeColors = (bypass: boolean) => (bypass ? "border border-del text-del h
  * GitHub's merge button: the way the signed-in user last merged, or another from its menu. It
  * opens a dialog to confirm, with the commit message it will write. Where GitHub's rules block it
  * but the signed-in user may bypass them (`bypass`), it's outlined in red and says what it skips;
- * GitHub merges without them for those allowed.
+ * GitHub merges without them for those allowed. With changes only on this computer (`unmerged`)
+ * the button is off, and its menu offers to merge anyway.
  */
 function MergeButton({
   pull,
   below,
   bypass,
+  unmerged,
   disabled,
   loading,
   onMerge,
@@ -157,6 +161,7 @@ function MergeButton({
   /** The open layers of its stack below it, which merge with it. */
   below: StackLayer[];
   bypass: boolean;
+  unmerged: string | null;
   disabled: boolean;
   loading: boolean;
   onMerge: (method: MergeMethod, message: MergeMessage | null) => void;
@@ -164,30 +169,47 @@ function MergeButton({
   const [method, setMethod] = useState(pull.mergeMethods[0]);
   const [menu, setMenu] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const colors = bypass ? "border border-del text-del" : "bg-primary text-primary-fg";
-  const hover = bypass ? "hover:bg-bad-soft" : "hover:bg-primary-hover";
+  // While it merges, the button shows that instead.
+  const blocked = !!unmerged && !loading;
+  const verb = bypass ? MERGE[method].bypass : MERGE[method].label;
+  const colors = blocked ? "border border-border text-fg-muted" : bypass ? "border border-del text-del" : "bg-primary text-primary-fg";
+  const hover = blocked ? "hover:bg-bg-hover" : bypass ? "hover:bg-bad-soft" : "hover:bg-primary-hover";
+  const detail = mergeDetail(pull, method, below);
   return (
     <span className={cn("inline-flex h-7 shrink-0 items-stretch overflow-hidden rounded-md", colors)}>
-      <Tooltip label={bypass ? `Skips what GitHub requires (${blockedBy(pull).toLowerCase()}). ${mergeDetail(pull, method, below)}` : mergeDetail(pull, method, below)}>
+      <Tooltip
+        label={
+          blocked
+            ? `Its worktree has ${unmerged}, which merging would leave out. Push first, or merge anyway from the menu.`
+            : bypass
+              ? `Skips what GitHub requires (${blockedBy(pull).toLowerCase()}). ${detail}`
+              : detail
+        }
+      >
         <button
           type="button"
           disabled={disabled}
+          // Not `disabled`, which would keep the tooltip that says why from showing.
+          aria-disabled={blocked}
           aria-busy={loading}
-          onClick={() => setConfirming(true)}
-          className={cn("flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium whitespace-nowrap disabled:opacity-50 aria-busy:opacity-100", hover)}
+          onClick={() => !blocked && setConfirming(true)}
+          className={cn(
+            "flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium whitespace-nowrap disabled:opacity-50 aria-busy:opacity-100",
+            blocked ? "cursor-default opacity-50" : hover,
+          )}
         >
           <ActionIcon icon={GitMerge} loading={loading} />
-          {bypass ? MERGE[method].bypass : MERGE[method].label}
+          {verb}
         </button>
       </Tooltip>
-      {pull.mergeMethods.length > 1 && (
+      {(pull.mergeMethods.length > 1 || blocked) && (
         <Popover.Root open={menu} onOpenChange={setMenu}>
           <Popover.Trigger asChild>
             <button
               type="button"
               aria-label="Ways to merge"
               disabled={disabled}
-              className={cn("flex w-6 items-center justify-center border-l disabled:opacity-50", bypass ? "border-del/50" : "border-black/20", hover)}
+              className={cn("flex w-6 items-center justify-center border-l disabled:opacity-50", blocked ? "border-border" : bypass ? "border-del/50" : "border-black/20", hover)}
             >
               <ChevronDown size={13} />
             </button>
@@ -206,12 +228,34 @@ function MergeButton({
                   }}
                 />
               ))}
+              {blocked && (
+                <div className="mt-1 border-t border-border-subtle pt-1">
+                  <MenuItem
+                    title={`${verb} anyway`}
+                    detail={`Leaves out the ${unmerged} in its worktree.`}
+                    icon={<TriangleAlert size={14} />}
+                    danger
+                    onClick={() => {
+                      setMenu(false);
+                      setConfirming(true);
+                    }}
+                  />
+                </div>
+              )}
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>
       )}
       {confirming && (
-        <MergeDialog pull={pull} below={below} method={method} bypass={bypass} onClose={() => setConfirming(false)} onConfirm={(message) => onMerge(method, message)} />
+        <MergeDialog
+          pull={pull}
+          below={below}
+          method={method}
+          bypass={bypass}
+          unmerged={unmerged}
+          onClose={() => setConfirming(false)}
+          onConfirm={(message) => onMerge(method, message)}
+        />
       )}
     </span>
   );
@@ -228,6 +272,7 @@ function MergeDialog({
   below,
   method,
   bypass,
+  unmerged,
   onClose,
   onConfirm,
 }: {
@@ -235,6 +280,7 @@ function MergeDialog({
   below: StackLayer[];
   method: MergeMethod;
   bypass: boolean;
+  unmerged: string | null;
   onClose: () => void;
   onConfirm: (message: MergeMessage | null) => void;
 }) {
@@ -263,6 +309,12 @@ function MergeDialog({
           </h2>
           <p className="text-[12.5px] text-fg-subtle">{mergeDetail(pull, method, below)} It can't be undone.</p>
         </div>
+        {unmerged && (
+          <p className="flex items-start gap-2 rounded-md bg-warn-soft px-3 py-2 text-[12.5px] text-fg">
+            <TriangleAlert size={14} className="mt-0.5 shrink-0 text-warn" />
+            Merging leaves out the {unmerged} in its worktree.
+          </p>
+        )}
         {stacked ? (
           <div>
             <p className="mb-1.5 text-[11.5px] font-semibold tracking-wide text-fg-subtle uppercase">Pull requests, in the order they merge</p>
@@ -317,7 +369,7 @@ function MergeDialog({
           className={cn("inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium disabled:opacity-50", mergeColors(bypass))}
         >
           <GitMerge size={13} />
-          {verb}
+          {unmerged ? `${verb} anyway` : verb}
         </button>
       </footer>
     </dialog>
