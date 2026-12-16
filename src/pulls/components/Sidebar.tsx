@@ -111,9 +111,10 @@ export function PullList({ local }: { local?: ReactNode }) {
       {/*
         Rows slide to where they're listed now; another filter or range shows at once. The room for
         the scrollbar is always kept, and matched on the left, so a list growing past the sidebar's
-        height (Merged's last week) doesn't narrow the rows.
+        height (Merged's last week) doesn't narrow the rows. Kept by always scrolling: WebKit, which
+        the app runs in, ignores `scrollbar-gutter` for a styled scrollbar.
       */}
-      <div ref={list} data-motion-view={`${filter}\n${mergedRange}\n${Object.keys(hiddenSections).sort()}`} className="relative min-h-0 flex-1 overflow-y-auto pb-4 pl-2.5 [scrollbar-gutter:stable]">
+      <div ref={list} data-motion-view={`${filter}\n${mergedRange}\n${Object.keys(hiddenSections).sort()}`} className="relative min-h-0 flex-1 overflow-y-scroll pb-4 pl-2.5">
         {local}
         {/* Once read, the lists stay shown when reading them again fails, with why above them. */}
         {lists.isError && <p className={cn("selectable border-t border-border px-1.5 pt-2 text-[12.5px]", arranged ? "pb-1 text-warn" : "text-del")}>{String(lists.error.message ?? lists.error)}</p>}
