@@ -198,7 +198,7 @@ type SectionItem = { key: string; title: string; count: number | undefined; unre
 
 /**
  * Which of the sidebar's sections are shown: a checkbox for each one there is, and for each hidden
- * one. The button stays highlighted while any is hidden, so the list isn't mistaken for all of it.
+ * one. The button's tooltip says how many are hidden; it looks the same either way.
  */
 function SectionsMenu({ items }: { items: SectionItem[] }) {
   const hidden = useStore((s) => s.hiddenSections);
@@ -211,10 +211,7 @@ function SectionsMenu({ items }: { items: SectionItem[] }) {
       <Tooltip label={hiddenCount ? `Hiding ${hiddenCount} ${hiddenCount === 1 ? "section" : "sections"}` : "Sections"}>
         <Popover.Trigger
           aria-label="Sections"
-          className={cn(
-            "grid size-7 shrink-0 place-items-center rounded-md outline-none",
-            hiddenCount ? "bg-accent-soft text-accent" : "text-fg-subtle hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-hover data-[state=open]:text-fg",
-          )}
+          className="grid size-7 shrink-0 place-items-center rounded-md text-fg-subtle outline-none hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-hover data-[state=open]:text-fg"
         >
           <SlidersHorizontal className="size-3.5" />
         </Popover.Trigger>
