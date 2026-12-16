@@ -209,7 +209,7 @@ export function Section({
         </button>
         {aside}
       </div>
-      {!collapsed && children}
+      {!collapsed && <div data-motion-body>{children}</div>}
     </section>
   );
 }

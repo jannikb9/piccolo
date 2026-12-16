@@ -5,11 +5,13 @@ import { useEffect, type RefObject } from "react";
  * everything slides from where it was to where it is now: the gap closes, the slot opens, and a row
  * that moved travels between them, raised over the others, and is tinted for a moment where it
  * lands. One that goes where it can't be seen (a collapsed section, or out of view) fades out where
- * it was, and the count of the section that took it pulses. The list never scrolls for it.
+ * it was, and the count of the section that took it pulses. A section opens and closes from its
+ * header, at the pace what's below it slides, also when nothing is. The list never scrolls for it.
  *
  * What moves is marked `data-motion="<key>"`, unique in the list: rows (`motionRow`), and what
  * stands between them, such as section headers. A header's count is marked `data-motion-count`, a
- * collapsed section `data-collapsed`. A change of `data-motion-view` on the list (another filter,
+ * collapsed section `data-collapsed`, and what it hides then, right after its header,
+ * `data-motion-body`. A change of `data-motion-view` on the list (another filter,
  * say) shows at once, as another list would.
  */
 export function useListMotion(list: RefObject<HTMLElement | null>) {
@@ -18,7 +20,8 @@ export function useListMotion(list: RefObject<HTMLElement | null>) {
     if (!el) return;
     let places = measure(el);
     let scrolled = el.scrollTop;
-    let width = el.clientWidth;
+    // With its scrollbar, which comes and goes as sections open and close.
+    let width = el.offsetWidth;
     let view = el.dataset.motionView;
     // The scroll position before a change: the change itself may scroll the list, when it gets shorter.
     const onScroll = () => void (scrolled = el.scrollTop);
@@ -26,11 +29,13 @@ export function useListMotion(list: RefObject<HTMLElement | null>) {
       const [before, from] = [places, scrolled];
       places = measure(el);
       scrolled = el.scrollTop;
-      const same = width === el.clientWidth && view === el.dataset.motionView;
-      width = el.clientWidth;
+      const same = width === el.offsetWidth && view === el.dataset.motionView;
+      width = el.offsetWidth;
       view = el.dataset.motionView;
       if (!same || before.size === 0 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
       move(el, before, places, from, scrolled, removedFrom(records));
+      unfold(records);
+      fold(el, records);
     });
     observer.observe(el, { childList: true, subtree: true, characterData: true });
     el.addEventListener("scroll", onScroll, { passive: true });
@@ -164,9 +169,66 @@ function move(list: HTMLElement, before: Map<string, Place>, after: Map<string, 
   }
 }
 
+/** The bodies of closed sections that are still closing, by section. */
+const folding = new WeakMap<Element, HTMLElement>();
+
+const isBody = (node: Node): node is HTMLElement => node instanceof HTMLElement && node.hasAttribute("data-motion-body");
+
+/** Reveals the body of a section that was opened, down from its header. */
+function unfold(records: MutationRecord[]) {
+  for (const { target, addedNodes } of records)
+    for (const body of addedNodes) {
+      if (!isBody(body) || !body.isConnected) continue;
+      folding.get(target as Element)?.remove();
+      body.animate([{ clipPath: "inset(0 0 100% 0)" }, { clipPath: "inset(0)" }], { duration: SLIDE_MS, easing: EASING });
+    }
+}
+
+/**
+ * Closes the body of a section that was collapsed up to its header, with the node itself, which
+ * nothing else holds any more. It's cut off at the end of what's in view, not to keep the list longer.
+ */
+function fold(list: HTMLElement, records: MutationRecord[]) {
+  for (const { target: section, removedNodes } of records)
+    for (const body of removedNodes) {
+      if (!isBody(body) || body.isConnected || !(section instanceof HTMLElement) || !section.isConnected || !section.hasAttribute("data-collapsed")) continue;
+      const header = section.firstElementChild;
+      if (!header) continue;
+      // The header slides too when the list, now shorter, had to scroll: the body stays with it.
+      const by = shiftOf(header);
+      const frame = list.getBoundingClientRect();
+      const rect = header.getBoundingClientRect();
+      const left = rect.left - frame.left;
+      const top = rect.bottom - frame.top + list.scrollTop - by;
+      const room = list.scrollTop + list.clientHeight - top - by;
+      if (room <= 0) continue;
+      retire(body);
+      Object.assign(body.style, { position: "absolute", top: `${top}px`, left: `${left}px`, width: `${rect.width}px`, maxHeight: `${room}px`, overflow: "hidden", pointerEvents: "none" });
+      list.appendChild(body);
+      folding.set(section, body);
+      const remove = () => body.remove();
+      const closing = [
+        { height: `${body.scrollHeight}px`, transform: `translateY(${by}px)` },
+        { height: "0px", transform: "none" },
+      ];
+      body.animate(closing, { duration: SLIDE_MS, easing: EASING, fill: "forwards" }).finished.then(remove, remove);
+    }
+}
+
+/** Makes a node that left the list, shown a moment longer, nothing to find or use in it. */
+function retire(node: HTMLElement) {
+  for (const el of [node, ...node.querySelectorAll("[data-motion], [data-pull]")]) {
+    el.removeAttribute("data-motion");
+    el.removeAttribute("data-motion-body");
+    el.removeAttribute("data-pull");
+  }
+  node.setAttribute("aria-hidden", "true");
+  node.inert = true;
+}
+
 /**
  * Fades a row that left out where it was, with the node itself, which nothing else holds any more.
- * Not one whose section was collapsed (that's all of them, at once), nor one past the list's new
+ * Not one whose section was collapsed (`fold` closes over them), nor one past the list's new
  * end, which would keep the list longer for a moment. Says whether it does.
  */
 function fadeOut(list: HTMLElement, old: Place, removed: Map<Node, Node>) {
@@ -177,12 +239,7 @@ function fadeOut(list: HTMLElement, old: Place, removed: Map<Node, Node>) {
   const parent = removed.get(top);
   if (!(parent instanceof Element) || parent.closest("[data-collapsed]")) return false;
   if (old.top + old.height > list.scrollHeight) return false;
-  for (const el of [node, ...node.querySelectorAll("[data-motion], [data-pull]")]) {
-    el.removeAttribute("data-motion");
-    el.removeAttribute("data-pull");
-  }
-  node.setAttribute("aria-hidden", "true");
-  node.inert = true;
+  retire(node);
   Object.assign(node.style, { position: "absolute", top: `${old.top}px`, left: `${old.left}px`, width: `${old.width}px`, margin: "0", pointerEvents: "none" });
   list.appendChild(node);
   const remove = () => node.remove();
