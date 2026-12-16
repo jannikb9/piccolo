@@ -24,6 +24,11 @@ type State = {
   /** How far back the Merged section goes. */
   mergedRange: MergedRange;
   setMergedRange: (range: MergedRange) => void;
+  /** The sidebar's sections that aren't shown, by key: "local", a list's, or "dismissed". */
+  hiddenSections: Record<string, true>;
+  /** Hides a section of the sidebar, or shows it again. */
+  toggleSection: (key: string) => void;
+  showAllSections: () => void;
   /** Words the sidebar's list is filtered by; not kept. */
   filter: string;
   select: (key: string | null) => void;
@@ -56,6 +61,13 @@ export const useStore = create<State>()(
       filter: "",
       mergedRange: "today",
       setMergedRange: (mergedRange) => set({ mergedRange }),
+      hiddenSections: {},
+      toggleSection: (key) =>
+        set((s) => {
+          const { [key]: hidden, ...rest } = s.hiddenSections;
+          return { hiddenSections: hidden ? rest : { ...rest, [key]: true } };
+        }),
+      showAllSections: () => set({ hiddenSections: {} }),
       select: (selected) => set({ selected, previous: null }),
       follow: (key) => set((s) => (s.selected === key ? s : { selected: key, previous: s.selected })),
       setLayout: (layout) => set({ layout }),

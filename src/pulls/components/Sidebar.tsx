@@ -1,6 +1,5 @@
 import {
   AtSign,
-  ChevronRight,
   CircleCheck,
   CircleDot,
   CircleX,
@@ -14,19 +13,24 @@ import {
   MessageSquare,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Undo2,
   UserCheck,
   UserRound,
   X,
 } from "lucide-react";
+import * as Popover from "@radix-ui/react-popover";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLocalItems } from "../../components/LocalPulls";
+import { CheckBox } from "../../components/ui";
 import { motionRow, useListMotion } from "../../lib/listMotion";
 import { queryClient, removePull, usePullLists } from "../lib/queries";
 import { cn, repoName, timeAgo } from "../lib/utils";
 import { isUnread, pullKey, useStore } from "../store";
-import { arrangePulls, mergedSince, stackKey, type MergedRange } from "../lib/lists";
+import { arrangePulls, mergedSince, SECTIONS, stackKey, type MergedRange } from "../lib/lists";
 import type { PullLists, PullSummary, Reason } from "../types";
 import { AddPull } from "./AddPull";
+import { Section } from "./Section";
 import { Avatar, Skeleton, Tooltip } from "./ui";
 
 /** The pull request list's buttons, for the sidebar's header: add one by hand, and read them again. */
@@ -67,6 +71,10 @@ export function PullList({ local }: { local?: ReactNode }) {
   const mergedRange = useStore((s) => s.mergedRange);
   const setMergedRange = useStore((s) => s.setMergedRange);
   const since = mergedSince(mergedRange);
+  const hiddenSections = useStore((s) => s.hiddenSections);
+  const hiddenCount = Object.keys(hiddenSections).length;
+  const [menuOpen, setMenuOpen] = useState(false);
+  const localCount = useLocalItems(filter).items.length;
   const arranged = useMemo(() => (lists.data ? arrangePulls(lists.data, filter, dismissedIds, since) : null), [lists.data, filter, dismissedIds, since]);
   const loaded = !!lists.data;
   const list = useRef<HTMLDivElement>(null);
@@ -79,8 +87,8 @@ export function PullList({ local }: { local?: ReactNode }) {
 
   return (
     <>
-      <div className="px-3 pb-2">
-        <label className="flex h-7 items-center gap-2 rounded-md border border-border-subtle bg-bg px-2 text-fg-subtle focus-within:border-accent">
+      <div className="flex items-center gap-1.5 px-3 pb-2.5">
+        <label className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md border border-border-subtle bg-bg px-2 text-fg-subtle focus-within:border-accent">
           <Search size={13} />
           <input
             value={filter}
@@ -91,12 +99,24 @@ export function PullList({ local }: { local?: ReactNode }) {
             className="min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-fg-faint"
           />
         </label>
+        <SectionsMenu
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          items={[
+            { key: "local", title: "Local", count: localCount, unread: false, listed: true },
+            ...SECTIONS.map(({ key, title }) => {
+              const pulls = arranged?.sections.find((s) => s.key === key)?.pulls;
+              return { key, title, count: pulls?.length, unread: key !== "merged" && !!pulls?.some((p) => isUnread(seen, p)), listed: key !== "added" || !!pulls?.length };
+            }),
+            { key: "dismissed", title: "Dismissed", count: arranged?.dismissed.length, unread: false, listed: !!arranged?.dismissed.length },
+          ]}
+        />
       </div>
       {/* Rows slide to where they're listed now; another filter or range shows at once. */}
-      <div ref={list} data-motion-view={`${filter}\n${mergedRange}`} className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+      <div ref={list} data-motion-view={`${filter}\n${mergedRange}\n${Object.keys(hiddenSections).sort()}`} className="relative min-h-0 flex-1 overflow-y-auto pb-4">
         {local}
         {/* Once read, the lists stay shown when reading them again fails, with why above them. */}
-        {lists.isError && <p className={cn("selectable px-2 pt-2 text-[12.5px]", arranged ? "pb-1 text-warn" : "text-del")}>{String(lists.error.message ?? lists.error)}</p>}
+        {lists.isError && <p className={cn("selectable border-t border-border px-4 pt-2 text-[12.5px]", arranged ? "pb-1 text-warn" : "text-del")}>{String(lists.error.message ?? lists.error)}</p>}
         {lists.isPending ? (
           <ListSkeleton />
         ) : (
@@ -106,13 +126,14 @@ export function PullList({ local }: { local?: ReactNode }) {
                 // Added shows once something is: the + adds to it.
                 (key !== "added" || pulls.length > 0) && <Section
                   key={key}
+                  id={key}
                   title={title}
                   count={pulls.length}
                   // Merging changes a pull request, which isn't news to read.
                   unread={key !== "merged" && pulls.some((p) => isUnread(seen, p))}
                   collapsed={!!collapsed[key]}
                   onToggle={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
-                  aside={key === "merged" && !collapsed[key] && <RangeSwitch value={mergedRange} onChange={setMergedRange} />}
+                  aside={key === "merged" && !collapsed[key] && <RangeToggle value={mergedRange} onChange={setMergedRange} />}
                 >
                   {pulls.length === 0 ? (
                     <p data-motion={`empty:${key}`} className="px-2 pb-1 text-[12px] text-fg-faint">
@@ -145,6 +166,7 @@ export function PullList({ local }: { local?: ReactNode }) {
               ))}
               {arranged.dismissed.length > 0 && (
                 <Section
+                  id="dismissed"
                   title="Dismissed"
                   count={arranged.dismissed.length}
                   unread={false}
@@ -169,79 +191,112 @@ export function PullList({ local }: { local?: ReactNode }) {
             </>
           )
         )}
+        {hiddenCount > 0 && (
+          <div className="border-t border-border px-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(true)}
+              className="flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-[12px] text-fg-subtle hover:bg-bg-hover hover:text-fg"
+            >
+              <EyeOff size={13} />
+              {hiddenCount === 1 ? "1 section hidden" : `${hiddenCount} sections hidden`}
+              <span className="ml-auto text-accent">Show…</span>
+            </button>
+          </div>
+        )}
       </div>
     </>
   );
 }
 
-export function Section({
-  title,
-  count,
-  unread,
-  collapsed,
-  onToggle,
-  aside,
-  children,
-}: {
-  title: string;
-  count: number;
-  unread: boolean;
-  collapsed: boolean;
-  onToggle: () => void;
-  /** At the header's end, such as a switch for what's listed. */
-  aside?: ReactNode;
-  children: ReactNode;
-}) {
+type SectionItem = { key: string; title: string; count: number | undefined; unread: boolean; listed: boolean };
+
+/**
+ * Which of the sidebar's sections are shown: a checkbox for each one there is, and for each hidden
+ * one. The button stays highlighted while any is hidden, so the list isn't mistaken for all of it.
+ */
+function SectionsMenu({ open, onOpenChange, items }: { open: boolean; onOpenChange: (open: boolean) => void; items: SectionItem[] }) {
+  const hidden = useStore((s) => s.hiddenSections);
+  const toggleSection = useStore((s) => s.toggleSection);
+  const showAll = useStore((s) => s.showAllSections);
+  const hiddenCount = Object.keys(hidden).length;
   return (
-    <section className="mt-2" data-collapsed={collapsed || undefined}>
-      <div data-motion={`section:${title}`} className="flex items-center">
-        <button
-          type="button"
-          onClick={onToggle}
-          className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-[12px] font-semibold text-fg-subtle hover:text-fg"
+    <Popover.Root open={open} onOpenChange={onOpenChange}>
+      <Tooltip label={hiddenCount ? `Hiding ${hiddenCount} ${hiddenCount === 1 ? "section" : "sections"}` : "Sections"}>
+        <Popover.Trigger
+          aria-label="Sections"
+          className={cn(
+            "grid size-7 shrink-0 place-items-center rounded-md outline-none",
+            hiddenCount ? "bg-accent-soft text-accent" : "text-fg-subtle hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-hover data-[state=open]:text-fg",
+          )}
         >
-          <ChevronRight size={12} className={cn("-ml-1 text-fg-faint transition-transform", !collapsed && "rotate-90")} />
-          {title}
-          <span data-motion-count className="tabular rounded-full bg-bg-active px-1.5 text-[11px] leading-[18px] font-medium text-fg-muted">
-            {count}
-          </span>
-          {unread && collapsed && <span className="size-1.5 rounded-full bg-news" />}
-        </button>
-        {aside}
-      </div>
-      {!collapsed && <div data-motion-body>{children}</div>}
-    </section>
+          <SlidersHorizontal className="size-3.5" />
+        </Popover.Trigger>
+      </Tooltip>
+      <Popover.Portal>
+        <Popover.Content
+          align="end"
+          sideOffset={4}
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          className="z-50 w-56 rounded-md border border-border bg-bg-raised p-2 text-[12.5px] text-fg-muted shadow-lg shadow-black/20 outline-none"
+        >
+          <h3 className="px-1 pb-1.5 text-[11px] font-medium text-fg-faint">Show sections</h3>
+          {items
+            .filter((item) => item.listed || hidden[item.key])
+            .map(({ key, title, count, unread }) => (
+              <button
+                key={key}
+                type="button"
+                role="checkbox"
+                aria-checked={!hidden[key]}
+                onClick={() => toggleSection(key)}
+                className="flex h-7 w-full items-center gap-2 rounded px-1 text-left hover:bg-bg-hover hover:text-fg"
+              >
+                <CheckBox checked={!hidden[key]} />
+                {title}
+                {unread && <span className="size-1.5 rounded-full bg-news" />}
+                <span className="tabular ml-auto text-[11.5px] text-fg-subtle">{count}</span>
+              </button>
+            ))}
+          {hiddenCount > 0 && (
+            <div className="mt-1.5 border-t border-border pt-1.5">
+              <button type="button" onClick={showAll} className="flex h-7 w-full items-center rounded px-1 text-left text-accent hover:bg-bg-hover">
+                Show all sections
+              </button>
+            </div>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
-const RANGES: { value: MergedRange; label: string }[] = [
-  { value: "today", label: "Today" },
-  { value: "week", label: "Last week" },
-];
+const RANGES: Record<MergedRange, { label: string; other: MergedRange; hint: string }> = {
+  today: { label: "Today", other: "week", hint: "Merged today: click for the last week" },
+  week: { label: "Last week", other: "today", hint: "Merged in the last week: click for today only" },
+};
 
-/** Which merged pull requests are listed: today's, or the last seven days'. */
-function RangeSwitch({ value, onChange }: { value: MergedRange; onChange: (range: MergedRange) => void }) {
+/**
+ * Which merged pull requests are listed, today's or the last seven days', as part of the header:
+ * "Merged · Today", in its type. A click switches to the other.
+ */
+function RangeToggle({ value, onChange }: { value: MergedRange; onChange: (range: MergedRange) => void }) {
+  const range = RANGES[value];
   return (
-    <div role="radiogroup" aria-label="Merged" className="mr-1 flex shrink-0 rounded-md bg-bg-active p-px text-[11px] font-medium">
-      {RANGES.map((r) => (
-        <button
-          key={r.value}
-          type="button"
-          role="radio"
-          aria-checked={value === r.value}
-          onClick={() => onChange(r.value)}
-          className={cn("rounded-[5px] px-1.5 leading-[18px]", value === r.value ? "bg-bg-raised text-fg shadow-sm" : "text-fg-subtle hover:text-fg")}
-        >
-          {r.label}
+    <span className="-ml-0.5 flex shrink-0 items-center gap-1.5 text-[11px] font-semibold">
+      <span className="text-fg-faint">·</span>
+      <Tooltip label={range.hint}>
+        <button type="button" onClick={() => onChange(range.other)} className="tracking-[0.06em] text-fg-subtle uppercase hover:text-fg">
+          {range.label}
         </button>
-      ))}
-    </div>
+      </Tooltip>
+    </span>
   );
 }
 
 function ListSkeleton() {
   return (
-    <div className="space-y-4 px-2 pt-3">
+    <div className="space-y-4 border-t border-border px-4 pt-3">
       {[0, 1, 2, 3, 4].map((i) => (
         <div key={i} className="space-y-1.5">
           <Skeleton className="h-3.5 w-4/5" />
@@ -416,9 +471,13 @@ export function ChecksIcon({ state, size = 12 }: { state: PullSummary["checks"];
   );
 }
 
-/** The pull requests as listed, after the filter, in order: for moving through them with keys. */
+/** The pull requests as listed, after the filter, in order and without hidden sections: for moving through them with keys. */
 export function useVisiblePulls(lists: PullLists | undefined, filter: string): PullSummary[] {
   const dismissed = useStore((s) => s.dismissed);
   const since = mergedSince(useStore((s) => s.mergedRange));
-  return useMemo(() => (lists ? arrangePulls(lists, filter, dismissed, since).sections.flatMap((s) => s.pulls) : []), [lists, filter, dismissed, since]);
+  const hidden = useStore((s) => s.hiddenSections);
+  return useMemo(
+    () => (lists ? arrangePulls(lists, filter, dismissed, since).sections.flatMap((s) => (hidden[s.key] ? [] : s.pulls)) : []),
+    [lists, filter, dismissed, since, hidden],
+  );
 }

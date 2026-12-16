@@ -30,8 +30,9 @@ function Main({ leading }: { leading?: ReactNode }) {
   const filter = useStore((s) => s.filter);
   const visible = useVisiblePulls(lists.data, filter);
   const local = useLocalItems(filter);
-  // In the sidebar's order: local ones first.
-  const keys = [...local.items.map((i) => localKey(i.local.id)), ...visible.map(pullKey)];
+  // In the sidebar's order: local ones first, unless their section is hidden.
+  const localHidden = useStore((s) => !!s.hiddenSections.local);
+  const keys = [...(localHidden ? [] : local.items.map((i) => localKey(i.local.id))), ...visible.map(pullKey)];
 
   // Nothing chosen yet: the first pull request.
   const first = local.loading ? undefined : keys[0];

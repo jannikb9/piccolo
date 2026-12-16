@@ -7,7 +7,7 @@ import { motionRow, successors } from "../lib/listMotion";
 import { queryClient, useSessions, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry, type WorktreeState } from "../lib/queries";
 import { listOpenedPull, usePullLists } from "../pulls/lib/queries";
 import { cn, timeAgo } from "../lib/utils";
-import { Section } from "../pulls/components/Sidebar";
+import { Section } from "../pulls/components/Section";
 import { pullKey, useStore as usePullsStore } from "../pulls/store";
 import { AgentIcon } from "./AgentIcon";
 import { Tooltip } from "./ui";
@@ -186,7 +186,7 @@ function Local() {
   for (const [id, to] of targets) if (listed.has(to)) successors.set(localKey(id), to);
   if (loading) return null;
   return (
-    <Section title="Local" count={items.length} unread={false} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)}>
+    <Section id="local" title="Local" count={items.length} unread={false} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)}>
       {items.length === 0 ? (
         <p data-motion="empty:local" className="px-2 pb-1 text-[12px] text-fg-faint">
           {filter ? (

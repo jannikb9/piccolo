@@ -128,7 +128,7 @@ If you open a pull request for the branch on GitHub some other way, Piccolo clos
 <details>
 <summary>GitHub reviews, checks and notifications</summary>
 
-The sidebar groups your pull requests, requests for your personal review, and pull requests you’re assigned to or have commented on or reviewed. Those labeled `prototype` appear under **Prototypes**. Press **A** to add one by title, repository and number, or URL.
+The sidebar groups your pull requests, requests for your personal review, and pull requests you’re assigned to or have commented on or reviewed. Those labeled `prototype` appear under **Prototypes**. Press **A** to add one by title, repository and number, or URL. To hide a section you don’t use, point at its header and click the eye; the button beside the filter brings it back.
 
 On a GitHub pull request, **Overview** shows checks, failed tests, previews, reviews and conversations. You can edit the description, reply, rerun jobs, update the branch or merge. **Actions in Overview affect GitHub.** Comments in **Files changed** stay local, even after you create the pull request on GitHub.
 
