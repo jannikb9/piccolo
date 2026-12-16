@@ -122,7 +122,7 @@ export function PullList({ local }: { local?: ReactNode }) {
         ) : (
           arranged && (
             <>
-              {arranged.sections.map(({ key, title, empty, pulls }) => (
+              {arranged.sections.map(({ key, title, pulls }) => (
                 // Added shows once something is: the + adds to it.
                 (key !== "added" || pulls.length > 0) && <Section
                   key={key}
@@ -133,13 +133,10 @@ export function PullList({ local }: { local?: ReactNode }) {
                   unread={key !== "merged" && pulls.some((p) => isUnread(seen, p))}
                   collapsed={!!collapsed[key]}
                   onToggle={() => setCollapsed((c) => ({ ...c, [key]: !c[key] }))}
-                  aside={key === "merged" && !collapsed[key] && <RangeToggle value={mergedRange} onChange={setMergedRange} />}
+                  // Also with none merged today, when it can't be opened: last week may have some.
+                  aside={key === "merged" && (!collapsed[key] || pulls.length === 0) && <RangeToggle value={mergedRange} onChange={setMergedRange} />}
                 >
-                  {pulls.length === 0 ? (
-                    <p data-motion={`empty:${key}`} className="px-2 pb-1 text-[12px] text-fg-faint">
-                      {filter ? "No matches" : key === "merged" ? (mergedRange === "today" ? "None merged today" : "None merged this week") : empty}
-                    </p>
-                  ) : key === "merged" ? (
+                  {key === "merged" ? (
                     pulls.map((p) => (
                       <PullRow key={p.id} pull={p} joined={NOT_JOINED} mine selected={selected === pullKey(p)} unread={false} onSelect={() => select(pullKey(p))} />
                     ))

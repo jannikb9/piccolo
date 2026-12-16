@@ -4,12 +4,12 @@ type ListKey = keyof Omit<PullLists, "viewer">;
 
 /** The lists in the order they're shown, and navigated with the keyboard. */
 export const SECTIONS = [
-  { key: "mine", title: "My pull requests", empty: "None open" },
-  { key: "involved", title: "My reviews", empty: "Nothing to review" },
-  { key: "added", title: "Added", empty: "None added" },
-  { key: "prototypes", title: "Prototypes", empty: "No prototypes" },
-  { key: "merged", title: "Merged", empty: "None merged" },
-] as const satisfies { key: Exclude<ListKey, "reviewRequested"> | "prototypes"; title: string; empty: string }[];
+  { key: "mine", title: "My pull requests" },
+  { key: "involved", title: "My reviews" },
+  { key: "added", title: "Added" },
+  { key: "prototypes", title: "Prototypes" },
+  { key: "merged", title: "Merged" },
+] as const satisfies { key: Exclude<ListKey, "reviewRequested"> | "prototypes"; title: string }[];
 
 /** How far back the Merged section goes. */
 export type MergedRange = "today" | "week";

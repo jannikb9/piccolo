@@ -187,21 +187,9 @@ function Local() {
   if (loading) return null;
   return (
     <Section id="local" title="Local" count={items.length} unread={false} collapsed={collapsed} onToggle={() => setCollapsed((c) => !c)}>
-      {items.length === 0 ? (
-        <p data-motion="empty:local" className="px-2 pb-1 text-[12px] text-fg-faint">
-          {filter ? (
-            "No matches"
-          ) : (
-            <>
-              Agents open them with <code className="font-mono text-[11px]">piccolo pr create</code>
-            </>
-          )}
-        </p>
-      ) : (
-        items.map((item) => (
-          <LocalRow key={item.local.id} item={item} selected={selected === localKey(item.local.id)} onSelect={() => select(localKey(item.local.id))} />
-        ))
-      )}
+      {items.map((item) => (
+        <LocalRow key={item.local.id} item={item} selected={selected === localKey(item.local.id)} onSelect={() => select(localKey(item.local.id))} />
+      ))}
     </Section>
   );
 }
