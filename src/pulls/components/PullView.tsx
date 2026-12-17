@@ -133,10 +133,10 @@ export function PullView({
           {pull && <span className="mx-1 h-4 w-px bg-border-subtle" />}
           {pull && <CopyButton text={pull.headRef} label={`Copy branch ${pull.headRef}`} icon={GitBranch} shortcut="b" />}
           <CopyButton text={url} label="Copy link" icon={Link} shortcut="l" />
-          {pull && <LinearButton pull={pull} />}
           <IconButton label="Open on GitHub · O" onClick={() => openLink(url)}>
             <GitHubMark />
           </IconButton>
+          {pull && <LinearButton pull={pull} />}
         </span>
       </header>
       {pull && (
