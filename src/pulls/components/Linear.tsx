@@ -13,17 +13,15 @@ export function LinearIcon({ size = 12 }: { size?: number }) {
   );
 }
 
-export const useLinearIssues = (pull: Pick<PullDetail, "body" | "comments">) => useMemo(() => linearIssues(pull), [pull]);
+const useLinearIssues = (pull: Pick<PullDetail, "body" | "comments">) => useMemo(() => linearIssues(pull), [pull]);
 
 const issueLabel = (issue: LinearIssue) => (issue.title ? `${issue.key} ${issue.title}` : `Open ${issue.key} in Linear`);
 
-/**
- * Opens the pull request's Linear issue, for the top bar: the first one, as Linear's bot links the
- * issue it belongs to before any the description mentions. Overview has them all.
- */
+/** Opens the pull request's Linear issue, for the top bar. Several are listed on Overview instead (`LinearLinks`). */
 export function LinearButton({ pull }: { pull: PullDetail }) {
-  const [issue] = useLinearIssues(pull);
-  if (!issue) return null;
+  const issues = useLinearIssues(pull);
+  if (issues.length !== 1) return null;
+  const [issue] = issues;
   return (
     <IconButton label={issueLabel(issue)} onClick={() => openLink(issue.url)}>
       <LinearIcon size={14} />
@@ -31,10 +29,12 @@ export function LinearButton({ pull }: { pull: PullDetail }) {
   );
 }
 
-/** The pull request's Linear issues, each a small link to it. */
-export function LinearLinks({ issues }: { issues: LinearIssue[] }) {
+/** The pull request's Linear issues on a line, each a small link to it, when it has several; one is in the top bar (`LinearButton`). */
+export function LinearLinks({ pull }: { pull: PullDetail }) {
+  const issues = useLinearIssues(pull);
+  if (issues.length < 2) return null;
   return (
-    <>
+    <div className="flex flex-wrap items-center gap-1.5">
       {issues.map((issue) => (
         <Tooltip key={issue.key} label={issueLabel(issue)}>
           <button
@@ -47,6 +47,6 @@ export function LinearLinks({ issues }: { issues: LinearIssue[] }) {
           </button>
         </Tooltip>
       ))}
-    </>
+    </div>
   );
 }

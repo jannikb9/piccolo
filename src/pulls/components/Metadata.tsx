@@ -4,28 +4,21 @@ import { useMemo, useState } from "react";
 import { useAssignSelf, useRepoLabels, useToggleLabel } from "../lib/queries";
 import { cn } from "../lib/utils";
 import type { Label, PullDetail, RepoLabel } from "../types";
-import { LinearLinks, useLinearIssues } from "./Linear";
+import { LinearLinks } from "./Linear";
 import { Avatar, LabelChip, Tooltip } from "./ui";
 
 /**
- * Its Linear issues, its labels, with a picker, and who it's assigned to, with a button to assign
- * yourself (a cross on "Assigned to" unassigns you).
+ * Its labels, with a picker, and who it's assigned to, with a button to assign yourself (a cross on
+ * "Assigned to" unassigns you); then its Linear issues, if it has several.
  */
 export function PeopleAndLabels({ pull }: { pull: PullDetail }) {
   const assign = useAssignSelf(pull);
   const toggle = useToggleLabel(pull);
   const assigned = pull.assignees.some((a) => a.id === pull.viewer.id);
   const error = assign.error ?? toggle.error;
-  const issues = useLinearIssues(pull);
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
-        {issues.length > 0 && (
-          <>
-            <LinearLinks issues={issues} />
-            <span className="mx-1 h-4 w-px bg-border-subtle" />
-          </>
-        )}
         {pull.labels.map((l) => (
           <span key={l.name} className="group/label relative inline-flex">
             <LabelChip {...l} />
@@ -88,6 +81,7 @@ export function PeopleAndLabels({ pull }: { pull: PullDetail }) {
           </button>
         )}
       </div>
+      <LinearLinks pull={pull} />
       {error && <p className="selectable text-[12px] text-del">Couldn't change it on GitHub: {error.message ?? String(error)}</p>}
     </div>
   );
