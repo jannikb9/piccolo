@@ -15,8 +15,8 @@ export function linearIssues(pull: Pick<PullDetail, "body" | "comments">): Linea
   for (const text of sources) {
     for (const match of text.matchAll(ISSUE_LINK)) {
       const key = match[1];
-      // Linear's bot writes `<a href="…">KEY Title</a>` or `[KEY Title](…)`.
-      const titled = new RegExp(`${key}\\s+([^<\\]\\n]+?)\\s*(</a>|\\])`).exec(text);
+      // Linear's bot writes `<a href="…">KEY Title</a>` or `[KEY Title](…)`; the title may have brackets.
+      const titled = new RegExp(`[>[]${key}\\s+([^<\\n]+?)\\s*(</a>|\\]\\()`).exec(text);
       const existing = issues.get(key);
       if (!existing) issues.set(key, { key, url: match[0], title: titled?.[1] ?? null });
       else if (!existing.title && titled) existing.title = titled[1];

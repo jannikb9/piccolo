@@ -145,4 +145,12 @@ describe("linear", async () => {
       { key: "ENG-7", url: "https://linear.app/acme/issue/ENG-7/x", title: null },
     ]);
   });
+
+  it("keeps the brackets in a title", () => {
+    const url = "https://linear.app/acme/issue/WEB-8/x";
+    const title = (body: string) => linearIssues({ body, comments: [] })[0].title;
+    expect(title(`<a href="${url}">WEB-8 [Web][Bug] Blank page</a>`)).toBe("[Web][Bug] Blank page");
+    expect(title(`[WEB-8 [Web] Blank page](${url})`)).toBe("[Web] Blank page");
+    expect(title(`[WEB-8](${url}) and [the docs](https://acme.dev)`)).toBe(null);
+  });
 });

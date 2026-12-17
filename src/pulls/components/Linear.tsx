@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { openLink } from "../lib/api";
 import { linearIssues, type LinearIssue } from "../lib/linear";
 import type { PullDetail } from "../types";
-import { Tooltip } from "./ui";
+import { IconButton, Tooltip } from "./ui";
 
 /** Linear's mark, so its issues read as Linear's at a glance. */
 export function LinearIcon({ size = 12 }: { size?: number }) {
@@ -15,12 +15,28 @@ export function LinearIcon({ size = 12 }: { size?: number }) {
 
 export const useLinearIssues = (pull: Pick<PullDetail, "body" | "comments">) => useMemo(() => linearIssues(pull), [pull]);
 
+const issueLabel = (issue: LinearIssue) => (issue.title ? `${issue.key} ${issue.title}` : `Open ${issue.key} in Linear`);
+
+/**
+ * Opens the pull request's Linear issue, for the top bar: the first one, as Linear's bot links the
+ * issue it belongs to before any the description mentions. Overview has them all.
+ */
+export function LinearButton({ pull }: { pull: PullDetail }) {
+  const [issue] = useLinearIssues(pull);
+  if (!issue) return null;
+  return (
+    <IconButton label={issueLabel(issue)} onClick={() => openLink(issue.url)}>
+      <LinearIcon size={14} />
+    </IconButton>
+  );
+}
+
 /** The pull request's Linear issues, each a small link to it. */
 export function LinearLinks({ issues }: { issues: LinearIssue[] }) {
   return (
     <>
       {issues.map((issue) => (
-        <Tooltip key={issue.key} label={issue.title ? `${issue.key} ${issue.title}` : `Open ${issue.key} in Linear`}>
+        <Tooltip key={issue.key} label={issueLabel(issue)}>
           <button
             type="button"
             onClick={() => openLink(issue.url)}

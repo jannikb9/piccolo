@@ -3,9 +3,6 @@ import {
   ChevronRight,
   CircleAlert,
   Link,
-  EyeOff,
-  Undo2,
-  X,
   FileDiff,
   GitBranch,
   GitMerge,
@@ -31,6 +28,7 @@ import { Failures } from "./Failures";
 import { Bots, People, splitConversation } from "./Conversation";
 import { ConversationProvider } from "./Reply";
 import { Actions } from "./Actions";
+import { LinearButton } from "./Linear";
 import { PeopleAndLabels } from "./Metadata";
 import { Html } from "./Html";
 import { Markdown } from "../../components/Markdown";
@@ -74,6 +72,7 @@ export function PullView({
     else if (dismissed) restore(pull.id);
     else dismiss(pull.id);
   };
+  // Its buttons are on the row in the sidebar.
   useShortcut("d", toggleDismissed, !!pull);
   const [tab, setTab] = useState<Tab>("conversation");
   const [commit, setCommit] = useState<string | null>(null);
@@ -132,19 +131,9 @@ export function PullView({
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {pull && <Actions pull={pull} unmerged={localChanges(local.worktree)} />}
           {pull && <span className="mx-1 h-4 w-px bg-border-subtle" />}
-          {pull && removable ? (
-            <IconButton label="Remove it from the list · D" onClick={toggleDismissed}>
-              <X size={14} />
-            </IconButton>
-          ) : (
-            pull && (
-              <IconButton label={dismissed ? "Restore: list it again · D" : "Dismiss: hide it from the list · D"} onClick={toggleDismissed}>
-                {dismissed ? <Undo2 size={14} /> : <EyeOff size={14} />}
-              </IconButton>
-            )
-          )}
           {pull && <CopyButton text={pull.headRef} label={`Copy branch ${pull.headRef}`} icon={GitBranch} shortcut="b" />}
           <CopyButton text={url} label="Copy link" icon={Link} shortcut="l" />
+          {pull && <LinearButton pull={pull} />}
           <IconButton label="Open on GitHub · O" onClick={() => openLink(url)}>
             <GitHubMark />
           </IconButton>
