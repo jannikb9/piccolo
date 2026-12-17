@@ -5,7 +5,7 @@ export type Actor = {
 };
 
 /** Why a pull request is in the list. */
-export type Reason = "author" | "review-requested" | "assigned" | "commented" | "reviewed";
+export type Reason = "author" | "review-requested" | "commented" | "reviewed";
 
 /** GitHub's combined state of a commit's checks and statuses. */
 export type RollupState = "success" | "failure" | "pending" | "error" | "expected";
@@ -98,7 +98,7 @@ export type PullLists = {
   mine: PullSummary[];
   /** Asking the viewer by name for a review (not one of their teams). */
   reviewRequested: PullSummary[];
-  /** Assigned to the viewer, or commented on or reviewed by them. */
+  /** Commented on or reviewed by them. */
   involved: PullSummary[];
   /** Added to the sidebar by hand, newest first, open or not. */
   added: PullSummary[];
@@ -227,9 +227,6 @@ export type PullDetail = {
   /** What the repository puts in a merge's commit message by default. */
   commitMessages: CommitMessages;
   labels: Label[];
-  assignees: (Actor & { id: string })[];
-  /** The signed-in user, to assign them. */
-  viewer: { id: string; login: string; avatarUrl: string | null };
   pendingReviewers: Reviewer[];
   /** Each reviewer's latest approval or request for changes. */
   verdicts: { author: Actor; state: ReviewState; submittedAt: string | null }[];

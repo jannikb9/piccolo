@@ -29,7 +29,7 @@ import { Bots, People, splitConversation } from "./Conversation";
 import { ConversationProvider } from "./Reply";
 import { Actions } from "./Actions";
 import { LinearButton } from "./Linear";
-import { PeopleAndLabels } from "./Metadata";
+import { Labels } from "./Metadata";
 import { Html } from "./Html";
 import { Markdown } from "../../components/Markdown";
 import { Previews } from "./Previews";
@@ -412,7 +412,7 @@ function Title({ pull }: { pull: PullDetail }) {
           </Tooltip>
         )}
       </div>
-      <PeopleAndLabels pull={pull} />
+      <Labels pull={pull} />
     </div>
   );
 }

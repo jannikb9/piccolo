@@ -1,21 +1,16 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Check, LoaderCircle, Plus, Tag, UserPlus, X } from "lucide-react";
+import { Check, LoaderCircle, Plus, Tag, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { useAssignSelf, useRepoLabels, useToggleLabel } from "../lib/queries";
+import { useRepoLabels, useToggleLabel } from "../lib/queries";
 import { cn } from "../lib/utils";
 import type { Label, PullDetail, RepoLabel } from "../types";
 import { LinearLinks } from "./Linear";
-import { Avatar, LabelChip, Tooltip } from "./ui";
+import { LabelChip, Tooltip } from "./ui";
 
-/**
- * Its labels, with a picker, and who it's assigned to, with a button to assign yourself (a cross on
- * "Assigned to" unassigns you); then its Linear issues, if it has several.
- */
-export function PeopleAndLabels({ pull }: { pull: PullDetail }) {
-  const assign = useAssignSelf(pull);
+/** Its labels, with a picker; then its Linear issues, if it has several. */
+export function Labels({ pull }: { pull: PullDetail }) {
   const toggle = useToggleLabel(pull);
-  const assigned = pull.assignees.some((a) => a.id === pull.viewer.id);
-  const error = assign.error ?? toggle.error;
+  const { error } = toggle;
   return (
     <div className="space-y-1.5">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -38,48 +33,6 @@ export function PeopleAndLabels({ pull }: { pull: PullDetail }) {
         ))}
         <LabelPicker pull={pull} onToggle={(label, add) => toggle.mutate({ label, add })} />
         {pull.canEdit && <QuickLabel pull={pull} onAdd={(label) => toggle.mutate({ label, add: true })} />}
-        <span className="mx-1 h-4 w-px bg-border-subtle" />
-        {pull.assignees.length > 0 && (
-          <span
-            className={cn(
-              "group/assignees relative flex h-6 items-center gap-1 rounded-md border border-transparent px-1.5 text-[12px] text-fg-faint",
-              assigned && "hover:border-border-subtle",
-              assign.isPending && "opacity-50",
-            )}
-          >
-            Assigned to
-            {pull.assignees.map((a) => (
-              <Tooltip key={a.id} label={a.login}>
-                <span>
-                  <Avatar actor={a} size={18} />
-                </span>
-              </Tooltip>
-            ))}
-            {assigned && !assign.isPending && (
-              <Tooltip label="Unassign me">
-                <button
-                  type="button"
-                  aria-label="Unassign me"
-                  onClick={() => assign.mutate(false)}
-                  className="absolute -top-1.5 -right-1.5 hidden size-3.5 items-center justify-center rounded-full border border-border bg-bg-raised text-fg-subtle group-hover/assignees:flex hover:text-fg"
-                >
-                  <X size={9} strokeWidth={3} />
-                </button>
-              </Tooltip>
-            )}
-          </span>
-        )}
-        {!assigned && (
-          <button
-            type="button"
-            disabled={assign.isPending}
-            onClick={() => assign.mutate(true)}
-            className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[12px] text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-60"
-          >
-            {assign.isPending ? <LoaderCircle size={13} className="animate-spin" /> : <UserPlus size={13} />}
-            Assign me
-          </button>
-        )}
       </div>
       <LinearLinks pull={pull} />
       {error && <p className="selectable text-[12px] text-del">Couldn't change it on GitHub: {error.message ?? String(error)}</p>}
@@ -122,6 +75,8 @@ function LabelPicker({ pull, onToggle }: { pull: PullDetail; onToggle: (label: R
   const [filter, setFilter] = useState("");
   const labels = useRepoLabels(pull.repo, pull.labels, open);
   const applied = new Set(pull.labels.map((l) => l.id));
+  const labelled = pull.labels.length > 0;
+  const action = labelled ? "Edit labels" : "Add labels";
   const shown = useMemo(() => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
     const all = labels.data ?? [];
@@ -135,15 +90,21 @@ function LabelPicker({ pull, onToggle }: { pull: PullDetail; onToggle: (label: R
         if (!o) setFilter("");
       }}
     >
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          className="inline-flex h-6 items-center gap-1.5 rounded-md px-2 text-[12px] text-fg-subtle hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-active data-[state=open]:text-fg"
-        >
-          <Tag size={12} />
-          {pull.labels.length ? "Edit labels" : "Add labels"}
-        </button>
-      </Popover.Trigger>
+      <Tooltip label={action}>
+        <Popover.Trigger asChild>
+          <button
+            type="button"
+            aria-label={action}
+            className={cn(
+              "inline-flex h-6 items-center justify-center gap-1.5 rounded-md text-[12px] text-fg-subtle hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-active data-[state=open]:text-fg",
+              labelled ? "w-6" : "px-2",
+            )}
+          >
+            <Tag size={12} />
+            {!labelled && action}
+          </button>
+        </Popover.Trigger>
+      </Tooltip>
       <Popover.Portal>
         <Popover.Content
           align="start"

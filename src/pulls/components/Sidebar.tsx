@@ -293,7 +293,6 @@ function ListSkeleton() {
 const REASONS: Record<Reason, { label: string; icon: ReactNode } | null> = {
   author: null,
   "review-requested": { label: "Your review is requested", icon: <UserCheck size={12} /> },
-  assigned: { label: "Assigned to you", icon: <UserRound size={12} /> },
   commented: { label: "You commented", icon: <MessageSquare size={12} /> },
   reviewed: { label: "You reviewed it", icon: <AtSign size={12} /> },
 };

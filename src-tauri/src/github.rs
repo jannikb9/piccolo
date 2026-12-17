@@ -1,7 +1,7 @@
 //! Reading GitHub with the GitHub CLI (`gh`) and the account it's signed in to, so Piccolo needs no
 //! token of its own. The UI holds the GraphQL queries; this only runs them. It changes nothing on
 //! GitHub except through the few mutations in `src/pulls/lib/mutations.json`, which the UI asks for by
-//! name: assigning people, labelling, marking ready or draft, closing or reopening, updating the
+//! name: labelling, marking ready or draft, closing or reopening, updating the
 //! branch, merging, commenting, replying in code threads and resolving them, and reacting; and, as
 //! GraphQL can't, rerunning a GitHub Actions job or a workflow run's failed jobs, and merging a pull
 //! request of a stack, which only the REST API's asynchronous merge can. Approving and
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn knows_only_its_own_mutations() {
-        for name in ["assign", "unassign", "addLabels", "removeLabels", "markReady", "convertToDraft", "close", "reopen", "updateBranch", "comment", "replyToThread", "resolveThread", "unresolveThread", "addReaction", "removeReaction", "merge"] {
+        for name in ["addLabels", "removeLabels", "markReady", "convertToDraft", "close", "reopen", "updateBranch", "comment", "replyToThread", "resolveThread", "unresolveThread", "addReaction", "removeReaction", "merge"] {
             assert!(mutation(name).is_some_and(|m| m.starts_with("mutation(")), "{name}");
         }
         assert_eq!(mutation("mergePullRequest"), None);

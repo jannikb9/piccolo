@@ -463,20 +463,6 @@ function useChange<V>(
   });
 }
 
-/** Assigns the signed-in user to the pull request (`assign`), or unassigns them. */
-export function useAssignSelf(pull: PullDetail) {
-  return useChange(
-    pull,
-    (assign: boolean) => githubMutation(assign ? "assign" : "unassign", { id: pull.id, users: [pull.viewer.id] }),
-    (p, assign) => ({
-      ...p,
-      assignees: assign
-        ? [...p.assignees.filter((a) => a.id !== p.viewer.id), { ...p.viewer, isBot: false }]
-        : p.assignees.filter((a) => a.id !== p.viewer.id),
-    }),
-  );
-}
-
 /** Adds `label` to the pull request (`add`), or removes it. */
 export function useToggleLabel(pull: PullDetail) {
   return useChange(

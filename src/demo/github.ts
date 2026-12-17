@@ -102,7 +102,6 @@ function detail() {
     deletions: 0,
     changedFiles: 2,
     allCommits: { totalCount: 2 },
-    assignees: empty,
     comments: empty,
     reviews: empty,
     commits: {

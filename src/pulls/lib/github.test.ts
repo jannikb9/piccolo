@@ -27,7 +27,6 @@ describe("pull lists", () => {
       viewer: { login: "me" },
       mine: { nodes: [pull("p1", "2026-01-01")] },
       userReview: { nodes: [pull("p2", "2026-01-01")] },
-      assigned: { nodes: [pull("p4", "2026-01-02")] },
       commented: { nodes: [pull("p4", "2026-01-02"), pull("p5", "2026-01-03"), pull("p3", "2026-01-05")] },
       reviewed: { nodes: [{}] },
     } as never);
@@ -37,7 +36,7 @@ describe("pull lists", () => {
     expect(lists.involved.map((p) => [p.id, p.reasons])).toEqual([
       ["p3", ["commented"]],
       ["p5", ["commented"]],
-      ["p4", ["assigned", "commented"]],
+      ["p4", ["commented"]],
     ]);
     expect(lists.mine[0]).toMatchObject({ checks: "failure", reviewDecision: "approved", unresolvedThreads: 1, pendingReviewers: ["web"], approvedBy: ["ann"] });
   });

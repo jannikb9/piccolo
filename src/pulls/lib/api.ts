@@ -149,8 +149,6 @@ export async function githubMergeAsync(repo: string, number: number, request: Me
 }
 
 export type MutationName =
-  | "assign"
-  | "unassign"
   | "addLabels"
   | "removeLabels"
   | "editPull"

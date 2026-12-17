@@ -54,7 +54,6 @@ const LIST_FIELDS = `
 export const SEARCHES: Record<string, string> = {
   mine: "author:@me",
   userReview: "user-review-requested:@me",
-  assigned: "assignee:@me",
   commented: "commenter:@me -author:@me",
   reviewed: "reviewed-by:@me -author:@me",
 };
@@ -338,7 +337,6 @@ export function groupPullLists(data: ListResponse): PullLists {
   };
   add("mine", "author");
   add("userReview", "review-requested");
-  add("assigned", "assigned");
   add("commented", "commented");
   add("reviewed", "reviewed");
 
@@ -388,7 +386,6 @@ query($owner: String!, $name: String!, $number: Int!) {
 const DETAIL_QUERY = `${PULSE_FIELDS}
 query($owner: String!, $name: String!, $number: Int!) {
   ${BUDGET}
-  viewer { id login avatarUrl(size: 64) }
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       ...PulseFields
@@ -405,7 +402,6 @@ query($owner: String!, $name: String!, $number: Int!) {
         number title url state isDraft headRefName reviewDecision mergeStateStatus
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       } } } }
-      assignees(first: 10) { nodes { id login avatarUrl(size: 64) } }
       reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login avatarUrl(size: 64) } ... on Team { name avatarUrl(size: 64) } ... on Bot { login avatarUrl(size: 64) } } } }
       latestOpinionatedReviews(first: 20) { nodes { author { ${ACTOR} } state submittedAt } }
       comments(last: 100) { nodes { ${COMMENT} } }
@@ -503,7 +499,6 @@ export type RawDetail = {
   labels: { nodes: Label[] };
   stackEntry?: { position: number } | null;
   stack?: RawStack | null;
-  assignees: { nodes: { id: string; login: string; avatarUrl: string }[] };
   reviewRequests: { nodes: { requestedReviewer: { __typename: string; login?: string; name?: string; avatarUrl?: string } | null }[] };
   latestOpinionatedReviews: { nodes: { author: RawActor; state: string; submittedAt: string | null }[] };
   comments: { nodes: RawComment[] };
@@ -569,14 +564,14 @@ export function toStack(raw: RawStack | null | undefined, entry: { position: num
 
 export async function fetchPullDetail(repo: string, number: number): Promise<PullDetail> {
   const [owner, name] = repo.split("/");
-  const data = await githubQuery<{ rateLimit?: RawBudget | null; viewer: PullDetail["viewer"]; repository: { pullRequest: RawDetail | null } | null }>(
+  const data = await githubQuery<{ rateLimit?: RawBudget | null; repository: { pullRequest: RawDetail | null } | null }>(
     DETAIL_QUERY,
     { owner, name, number },
   );
   noteBudget(data.rateLimit);
   const raw = data.repository?.pullRequest;
   if (!raw) throw new Error(`${repo}#${number} wasn't found`);
-  return toDetail(raw, data.viewer);
+  return toDetail(raw);
 }
 
 /** The fields of `PULSE_FIELDS`, which the whole pull request has too. */
@@ -715,7 +710,7 @@ function mergeMethods(repo: RawDetail["repository"]): MergeMethod[] {
   return allowed.sort((a, b) => Number(b === repo.viewerDefaultMergeMethod) - Number(a === repo.viewerDefaultMergeMethod));
 }
 
-export function toDetail(raw: RawDetail, viewer: PullDetail["viewer"]): PullDetail {
+export function toDetail(raw: RawDetail): PullDetail {
   const commit = raw.commits.nodes[0]?.commit;
   const checks = (commit?.statusCheckRollup?.contexts.nodes ?? []).map(toCheck);
   const comments = raw.comments.nodes.map(toComment);
@@ -781,8 +776,6 @@ export function toDetail(raw: RawDetail, viewer: PullDetail["viewer"]): PullDeta
       mergeBody: raw.repository.mergeCommitMessage,
     },
     labels: raw.labels.nodes,
-    assignees: raw.assignees.nodes.map((a) => ({ id: a.id, login: a.login, avatarUrl: a.avatarUrl, isBot: false })),
-    viewer,
     pendingReviewers,
     verdicts: raw.latestOpinionatedReviews.nodes
       .map((v) => ({ author: toActor(v.author)!, state: (lower<ReviewState>(v.state) ?? "commented") as ReviewState, submittedAt: v.submittedAt }))
