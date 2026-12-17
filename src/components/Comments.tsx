@@ -199,20 +199,23 @@ export function ThreadCard({ thread, note }: { thread: Thread | GeneralThread; n
     if (revealed) setExpanded(true);
   }, [revealed]);
 
+  const resolvedLabel = (
+    <>
+      {thread.dismissed ? <EyeOff className="size-3.5 shrink-0" /> : <CheckCircle2 className="size-3.5 shrink-0 text-add" />}
+      <span className="shrink-0 font-medium">{thread.dismissed ? "Dismissed" : "Resolved"}</span>
+    </>
+  );
+
   if (thread.resolved && !expanded) {
     return (
       <div className="px-3 py-1.5 font-sans [contain:inline-size]">
         <button
           type="button"
+          aria-expanded={false}
           onClick={() => setExpanded(true)}
           className="flex h-8 w-full max-w-[760px] items-center gap-2 rounded-lg border border-border-subtle bg-bg px-3 text-left text-[12px] text-fg-subtle hover:border-border hover:text-fg-muted"
         >
-          {thread.dismissed ? (
-            <EyeOff className="size-3.5 shrink-0" />
-          ) : (
-            <CheckCircle2 className="size-3.5 shrink-0 text-add" />
-          )}
-          <span className="shrink-0 font-medium">{thread.dismissed ? "Dismissed" : "Resolved"}</span>
+          {resolvedLabel}
           <span className="min-w-0 flex-1 truncate">{markdownPreview(first?.body ?? "") || (first?.attachments.length ? "Image" : "")}</span>
           {hasUnread(thread) && <NewLabel />}
           <span className="tabular shrink-0 text-fg-faint">
@@ -229,8 +232,21 @@ export function ThreadCard({ thread, note }: { thread: Thread | GeneralThread; n
   const multiLine = !!position && (position.startSide !== position.endSide || position.startLine !== position.endLine);
   return (
     <Card className={cn("transition-shadow duration-500", revealed && "shadow-[0_0_0_2px_var(--accent)]")}>
+      {/* Where the collapsed row was, so the same click closes it again. */}
+      {thread.resolved && (
+        <button
+          type="button"
+          aria-expanded
+          onClick={() => setExpanded(false)}
+          className="flex h-8 w-full items-center gap-2 border-b border-border-subtle px-3 text-left text-[12px] text-fg-subtle hover:bg-bg-hover hover:text-fg-muted"
+        >
+          {resolvedLabel}
+          <span className="min-w-0 flex-1 truncate">{!note && multiLine && `Comment on ${describeRange(position)}`}</span>
+          <ChevronRight className="size-3.5 shrink-0 rotate-90" />
+        </button>
+      )}
       {note ??
-        (multiLine && (
+        (multiLine && !thread.resolved && (
           <div className="border-b border-border-subtle px-3 py-1.5 text-[12px] text-fg-subtle">
             Comment on {describeRange(position)}
           </div>
