@@ -13,6 +13,7 @@ use crate::git::{self, Result};
 use crate::pulls;
 use crate::repos::{blocking, Repos};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, State, Url};
@@ -114,21 +115,60 @@ fn parse_remote_urls(out: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The first of the added repositories with a remote on the pull request's repository, and that
-/// remote's name.
-fn find_repo(paths: &[String], link: &PullLink) -> Option<(String, String)> {
-    find_repo_of(paths, &link.slug())
-}
-
 /// The added repository (its path) with a remote on GitHub's repository `slug` ("owner/name"),
 /// and that remote's name.
-fn find_repo_of(paths: &[String], slug: &str) -> Option<(String, String)> {
-    let slug = slug.to_ascii_lowercase();
-    paths.iter().find_map(|path| {
-        let out = git::git(Path::new(path), &["config", "--get-regexp", r"^remote\..*\.url$"]).ok()?;
-        let (remote, _) = parse_remote_urls(&out).into_iter().find(|(_, url)| github_slug(url).as_deref() == Some(&slug))?;
-        Some((path.clone(), remote))
-    })
+///
+/// A repository renamed or moved on GitHub keeps working under its old name, so a clone's remote
+/// may still have that one. Without a remote on `slug`, `current_slug` says what the remotes'
+/// repositories are called now.
+fn find_repo(
+    paths: &[String],
+    slug: &str,
+    current_slug: impl Fn(&Path, &str) -> Result<Option<String>>,
+) -> Result<Option<(String, String)>> {
+    let mut remotes = Vec::new();
+    for path in paths {
+        let Ok(out) = git::git(Path::new(path), &["config", "--get-regexp", r"^remote\..*\.url$"]) else { continue };
+        for (remote, url) in parse_remote_urls(&out) {
+            if let Some(remote_slug) = github_slug(&url) {
+                remotes.push((path, remote, remote_slug));
+            }
+        }
+    }
+    let found = |(path, remote, _): &(&String, String, String)| Some((path.to_string(), remote.clone()));
+    if let Some(named) = remotes.iter().find(|(_, _, s)| s.eq_ignore_ascii_case(slug)) {
+        return Ok(found(named));
+    }
+    for renamed in &remotes {
+        if current_slug(Path::new(renamed.0), &renamed.2)?.is_some_and(|s| s.eq_ignore_ascii_case(slug)) {
+            return Ok(found(renamed));
+        }
+    }
+    Ok(None)
+}
+
+/// What GitHub calls the repository `slug` now, which differs once it was renamed or moved; `None`
+/// when it can't be read there (or without `gh`). Asked once per repository while the app runs.
+/// An error, e.g. while offline, means it isn't known.
+fn github_current_slug(cwd: &Path, slug: &str) -> Result<Option<String>> {
+    static KNOWN: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+    // Held while asking, so lookups at the same time don't ask the same.
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(current) = known.get(slug) {
+        return Ok(Some(current.clone()));
+    }
+    // `gh` follows GitHub's redirect from the old name.
+    match pulls::gh(cwd, &["api", "--hostname", "github.com", &format!("repos/{slug}"), "--jq", ".full_name"]) {
+        Ok(Some(out)) => {
+            let current = out.trim().to_string();
+            known.insert(slug.to_string(), current.clone());
+            Ok(Some(current))
+        }
+        Ok(None) => Ok(None),
+        // Deleted, or not for this account.
+        Err(e) if e.contains("(HTTP 403)") || e.contains("(HTTP 404)") => Ok(None),
+        Err(e) => Err(format!("Couldn't look up {slug} on GitHub: {e}")),
+    }
 }
 
 /// The path of the known repository (see `repos::known_paths`) whose remote is GitHub's repository `slug` ("owner/name"), so
@@ -136,7 +176,7 @@ fn find_repo_of(paths: &[String], slug: &str) -> Option<(String, String)> {
 #[tauri::command]
 pub async fn github_repo_path(repos: State<'_, Repos>, slug: String) -> Result<Option<String>> {
     let added = repos.paths();
-    blocking(move || Ok(find_repo_of(&crate::repos::known_paths(&added), &slug).map(|(path, _)| path))).await
+    blocking(move || Ok(find_repo(&crate::repos::known_paths(&added), &slug, github_current_slug)?.map(|(path, _)| path))).await
 }
 
 /// Links that arrived and the UI hasn't taken yet.
@@ -210,7 +250,7 @@ pub async fn open_pull(repos: State<'_, Repos>, url: String) -> Result<OpenedPul
     let link = parse_pull_url(&url).ok_or_else(|| format!("Not a GitHub pull request: {url}"))?;
     let added = repos.paths();
     blocking(move || {
-        let Some((repo, remote)) = find_repo(&crate::repos::known_paths(&added), &link) else {
+        let Some((repo, remote)) = find_repo(&crate::repos::known_paths(&added), &link.slug(), github_current_slug)? else {
             return Ok(OpenedPull::MissingRepo { repo: link.slug() });
         };
         let out = pulls::gh(
@@ -342,8 +382,15 @@ mod tests {
             repo("other", &[("origin", "git@github.com:o/other.git")]),
             repo("clone", &[("origin", "git@github.com:me/r.git"), ("upstream", "https://github.com/O/R")]),
         ];
-        assert_eq!(find_repo(&paths, &PullLink { owner: "o".into(), repo: "r".into(), number: 1 }), Some((paths[1].clone(), "upstream".into())));
-        assert_eq!(find_repo(&paths, &PullLink { owner: "x".into(), repo: "r".into(), number: 1 }), None);
+        let found = |path: &String, remote: &str| Ok(Some((path.clone(), remote.to_string())));
+        // A remote with the name is found without asking GitHub.
+        assert_eq!(find_repo(&paths, "o/r", |_, _| panic!("asked")), found(&paths[1], "upstream"));
+        // `o/other` was renamed to `o/New`, which its clone's remote doesn't say.
+        let renamed = |_: &Path, slug: &str| Ok(Some(if slug == "o/other" { "o/New" } else { slug }.to_string()));
+        assert_eq!(find_repo(&paths, "o/new", renamed), found(&paths[0], "origin"));
+        assert_eq!(find_repo(&paths, "x/r", renamed), Ok(None));
+        assert_eq!(find_repo(&paths, "x/r", |_, _| Ok(None)), Ok(None));
+        assert!(find_repo(&paths, "x/r", |_, _| Err("offline".into())).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
