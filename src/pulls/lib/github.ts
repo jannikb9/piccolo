@@ -684,7 +684,8 @@ export function toCheck(c: RawContext): Check {
 }
 
 function checkRunStatus(status: string, conclusion: string | null): CheckStatus {
-  if (status !== "COMPLETED") return "pending";
+  // GitHub sometimes leaves a finished run IN_PROGRESS while giving its conclusion: its own page goes by the conclusion.
+  if (status !== "COMPLETED" && !conclusion) return "pending";
   switch (conclusion) {
     case "SUCCESS":
       return "success";

@@ -59,6 +59,26 @@ describe("pull lists", () => {
     const status = toCheck({ __typename: "StatusContext", id: "2", context: "Vercel – auth-dev", state: "PENDING", targetUrl: null, description: null, createdAt: "", isRequired: false });
     expect([status.group, status.name, status.status, status.job]).toEqual(["Vercel", "auth-dev", "pending", null]);
   });
+
+  it("counts a run with a conclusion as finished, even when GitHub still says it's in progress", () => {
+    const run = (status: string, conclusion: string | null) =>
+      toCheck({
+        __typename: "CheckRun",
+        id: "1",
+        databaseId: 1,
+        name: "Validate GitHub Actions workflows",
+        status,
+        conclusion,
+        detailsUrl: null,
+        startedAt: "2026-12-17T18:47:38Z",
+        completedAt: "2026-12-17T18:47:47Z",
+        isRequired: false,
+        checkSuite: null,
+      }).status;
+    expect(run("IN_PROGRESS", "SUCCESS")).toBe("success");
+    expect(run("IN_PROGRESS", null)).toBe("pending");
+    expect(run("QUEUED", null)).toBe("pending");
+  });
 });
 
 describe("toReference", () => {
