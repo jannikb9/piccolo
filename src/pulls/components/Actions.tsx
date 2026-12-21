@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, RefreshCcw, RotateCcw, Send, TriangleAlert, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, Link, LoaderCircle, RefreshCcw, RotateCcw, Send, TriangleAlert, type LucideIcon } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { mergeMessage, type MergeMessage } from "../lib/mergeMessage";
 import { useMerge, usePullAction, usePullCommits, type PullAction } from "../lib/queries";
 import { mergeability } from "../lib/stacks";
@@ -48,41 +48,81 @@ function mergeDetail(pull: PullDetail, method: MergeMethod, below: StackLayer[])
 /** The branch a merge lands on: a stack's base when layers below merge with it. */
 const mergeTarget = (pull: PullDetail, below: StackLayer[]) => (below.length > 0 && pull.stack ? pull.stack.base : pull.baseRef);
 
+type PullActions = {
+  run: (action: PullAction) => void;
+  merge: ReturnType<typeof useMerge>;
+  /** A change is being made: every button waits. */
+  busy: boolean;
+  /** The change being made, whose button spins. */
+  running: PullAction | null;
+  error: Error | null;
+};
+
+const PullActionsContext = createContext<PullActions | null>(null);
+
 /**
- * What GitHub's pull request page offers: mark it ready for review (or back to a draft), update its
- * branch with the base, merge it, close or reopen it. Shown only where GitHub lets the signed-in
- * user do it. `unmerged` is what its worktree has that GitHub doesn't (see `localChanges`): merging
- * then takes another step.
+ * What GitHub's pull request page offers, for the buttons across the pull request's view: mark it
+ * ready for review (on its state, `ReadyButton`) or back to a draft, update its branch with the base
+ * (on Overview's Merge tile, `UpdateBranch`), merge it, close or reopen it. One change at a time:
+ * while one is made, they all wait.
  */
-export function Actions({ pull, unmerged }: { pull: PullDetail; unmerged: string | null }) {
+export function PullActionsProvider({ pull, children }: { pull: PullDetail; children: ReactNode }) {
   const action = usePullAction(pull);
   const merge = useMerge(pull);
-  const run = (a: PullAction) => action.mutate(a);
-  const open = pull.state === "open";
   const busy = action.isPending || merge.isPending;
-  const error = action.error ?? merge.error;
-  /** The change being made: its button spins, and all of them wait. */
-  const running = action.isPending ? action.variables : null;
-  const canReady = open && pull.draft && pull.canEdit;
+  const open = pull.state === "open";
+  const run = (a: PullAction) => action.mutate(a);
+  useShortcut("u", () => run("updateMerge"), open && pull.canUpdateBranch && !busy);
+  return (
+    <PullActionsContext.Provider value={{ run, merge, busy, running: action.isPending ? action.variables : null, error: action.error ?? merge.error }}>
+      {children}
+    </PullActionsContext.Provider>
+  );
+}
+
+function usePullActions() {
+  const actions = useContext(PullActionsContext);
+  if (!actions) throw new Error("No PullActionsProvider above");
+  return actions;
+}
+
+/** Whether the signed-in user may mark it ready for review. */
+export const canMarkReady = (pull: PullDetail) => pull.state === "open" && pull.draft && pull.canEdit;
+
+/** "Ready for review", the half of a draft's state that ends it. */
+export function ReadyButton({ pull }: { pull: PullDetail }) {
+  const { run, busy, running } = usePullActions();
+  useShortcut("r", () => run("markReady"), canMarkReady(pull) && !busy);
+  return (
+    <Tooltip label="Mark it ready for review · R">
+      <button
+        type="button"
+        disabled={busy}
+        aria-busy={running === "markReady"}
+        onClick={() => run("markReady")}
+        className="flex items-center gap-1.5 border-l border-primary/60 pr-2.5 pl-2 text-add hover:bg-add-bg disabled:opacity-50 aria-busy:opacity-100"
+      >
+        <ActionIcon icon={Send} loading={running === "markReady"} />
+        Ready for review
+      </button>
+    </Tooltip>
+  );
+}
+
+/**
+ * The title row's actions: merge it or reopen it, and the less frequent ones in a menu. Shown only
+ * where GitHub lets the signed-in user do it. `unmerged` is what its worktree has that GitHub
+ * doesn't (see `localChanges`): merging then takes another step.
+ */
+export function Actions({ pull, unmerged }: { pull: PullDetail; unmerged: string | null }) {
+  const { run, merge, busy, running, error } = usePullActions();
+  const open = pull.state === "open";
   const canReopen = pull.state === "closed" && pull.canEdit;
   const { canMerge, canBypass, below } = mergeability(pull);
   // GitHub can't tell whether it can be merged while it merges it: read then, the button stays as it was clicked.
   const merging = open && merge.isPending;
   const bypass = merging ? merge.variables.bypass : canBypass;
-  const mergeButton = (canMerge || canBypass || merging) && (
-    <MergeButton
-      key={pull.id}
-      pull={pull}
-      below={below}
-      bypass={bypass}
-      unmerged={unmerged}
-      disabled={busy}
-      loading={merge.isPending}
-      onMerge={(method, message) => merge.mutate({ method, message, bypass })}
-    />
-  );
-  useShortcut("u", () => run("updateMerge"), open && pull.canUpdateBranch && !busy);
-  useShortcut("r", () => run(canReady ? "markReady" : "reopen"), (canReady || canReopen) && !busy);
+  useShortcut("r", () => run("reopen"), canReopen && !busy);
   return (
     <span className="flex items-center gap-1.5">
       {error && (
@@ -93,17 +133,17 @@ export function Actions({ pull, unmerged }: { pull: PullDetail; unmerged: string
           </span>
         </Tooltip>
       )}
-      {/* A bypass is the secondary way, left of Update branch; a merge GitHub allows is the main one, on the right. */}
-      {bypass && mergeButton}
-      {open && pull.canUpdateBranch && <UpdateBranch disabled={busy} loading={running === "updateMerge" || running === "updateRebase"} onUpdate={run} />}
-      {!bypass && mergeButton}
-      {canReady && (
-        <Tooltip label="Mark it ready for review · R">
-          <HeaderButton disabled={busy} aria-busy={running === "markReady"} onClick={() => run("markReady")} className="border-primary/60 text-add hover:bg-add-bg">
-            <ActionIcon icon={Send} loading={running === "markReady"} />
-            Ready for review
-          </HeaderButton>
-        </Tooltip>
+      {(canMerge || canBypass || merging) && (
+        <MergeButton
+          key={pull.id}
+          pull={pull}
+          below={below}
+          bypass={bypass}
+          unmerged={unmerged}
+          disabled={busy}
+          loading={merge.isPending}
+          onMerge={(method, message) => merge.mutate({ method, message, bypass })}
+        />
       )}
       {canReopen && (
         <Tooltip label="Reopen it · R">
@@ -113,7 +153,6 @@ export function Actions({ pull, unmerged }: { pull: PullDetail; unmerged: string
           </HeaderButton>
         </Tooltip>
       )}
-      {open && pull.canEdit && <MoreMenu pull={pull} disabled={busy} loading={running === "convertToDraft" || running === "close"} onRun={run} />}
     </span>
   );
 }
@@ -376,21 +415,28 @@ function MergeDialog({
   );
 }
 
-/** GitHub's "Update branch": a merge commit by default, or a rebase from its menu. */
-function UpdateBranch({ disabled, loading, onUpdate }: { disabled: boolean; loading: boolean; onUpdate: (a: PullAction) => void }) {
+/**
+ * GitHub's "Update branch", on Overview's Merge tile: a merge commit by default (also with U, from
+ * either tab), or a rebase from its menu. Nothing where the branch can't be updated.
+ */
+export function UpdateBranch({ pull }: { pull: PullDetail }) {
+  const { run, busy, running } = usePullActions();
   const [open, setOpen] = useState(false);
-  useShortcut("U", () => setOpen((o) => !o), !disabled);
+  const shown = pull.state === "open" && pull.canUpdateBranch;
+  const loading = running === "updateMerge" || running === "updateRebase";
+  useShortcut("U", () => setOpen((o) => !o), shown && !busy);
+  if (!shown && !loading) return null;
   return (
-    <span className="inline-flex h-7 shrink-0 items-stretch overflow-hidden rounded-md border border-border">
+    <span className="ml-auto inline-flex h-6 shrink-0 items-stretch overflow-hidden rounded-md border border-border">
       <Tooltip label="Merge the base branch into this one · U">
         <button
           type="button"
-          disabled={disabled}
+          disabled={busy}
           aria-busy={loading}
-          onClick={() => onUpdate("updateMerge")}
-          className="flex items-center gap-1.5 px-2.5 text-[12.5px] font-medium whitespace-nowrap text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50 aria-busy:opacity-100"
+          onClick={() => run("updateMerge")}
+          className="flex items-center gap-1.5 px-2 text-[12px] font-medium whitespace-nowrap text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50 aria-busy:opacity-100"
         >
-          <ActionIcon icon={RefreshCcw} loading={loading} />
+          <ActionIcon icon={RefreshCcw} loading={loading} size={12} />
           Update branch
         </button>
       </Tooltip>
@@ -399,10 +445,10 @@ function UpdateBranch({ disabled, loading, onUpdate }: { disabled: boolean; load
           <button
             type="button"
             aria-label="Ways to update (⇧U)"
-            disabled={disabled}
-            className="flex w-6 items-center justify-center border-l border-border text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-50"
+            disabled={busy}
+            className="flex w-5 items-center justify-center border-l border-border text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-50"
           >
-            <ChevronDown size={13} />
+            <ChevronDown size={12} />
           </button>
         </Popover.Trigger>
         <Popover.Portal>
@@ -412,7 +458,7 @@ function UpdateBranch({ disabled, loading, onUpdate }: { disabled: boolean; load
               detail="Merges the base branch into this one."
               onClick={() => {
                 setOpen(false);
-                onUpdate("updateMerge");
+                run("updateMerge");
               }}
             />
             <MenuItem
@@ -420,7 +466,7 @@ function UpdateBranch({ disabled, loading, onUpdate }: { disabled: boolean; load
               detail="Replays this branch's commits on the base. Rewrites history: anyone with the branch checked out must reset it."
               onClick={() => {
                 setOpen(false);
-                onUpdate("updateRebase");
+                run("updateRebase");
               }}
             />
           </Popover.Content>
@@ -430,9 +476,9 @@ function UpdateBranch({ disabled, loading, onUpdate }: { disabled: boolean; load
   );
 }
 
-function MenuItem({ title, detail, icon, danger, onClick }: { title: string; detail?: string; icon?: ReactNode; danger?: boolean; onClick: () => void }) {
+function MenuItem({ title, detail, icon, danger, disabled, onClick }: { title: string; detail?: string; icon?: ReactNode; danger?: boolean; disabled?: boolean; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick} className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-bg-hover">
+    <button type="button" disabled={disabled} onClick={onClick} className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-bg-hover disabled:opacity-50">
       {icon && <span className={cn("mt-0.5 shrink-0", danger ? "text-del" : "text-fg-subtle")}>{icon}</span>}
       <span>
         <span className={cn("block text-[12.5px] font-medium", danger ? "text-del" : "text-fg-muted")}>{title}</span>
@@ -442,10 +488,15 @@ function MenuItem({ title, detail, icon, danger, onClick }: { title: string; det
   );
 }
 
-/** Less frequent changes: back to a draft, and closing, which asks to be clicked twice. */
-function MoreMenu({ pull, disabled, loading, onRun }: { pull: PullDetail; disabled: boolean; loading: boolean; onRun: (a: PullAction) => void }) {
+/**
+ * What's needed less often: copying its link (also with L), and, where the signed-in user may,
+ * putting it back to a draft and closing it, which asks to be clicked twice.
+ */
+export function MoreMenu({ pull }: { pull: PullDetail }) {
+  const { run: onRun, busy, running } = usePullActions();
   const [open, setOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!open) setConfirmClose(false);
   }, [open]);
@@ -453,32 +504,47 @@ function MoreMenu({ pull, disabled, loading, onRun }: { pull: PullDetail; disabl
     setOpen(false);
     onRun(a);
   };
-  useShortcut("m", () => setOpen((o) => !o), !disabled);
+  const copyLink = () => {
+    setOpen(false);
+    void navigator.clipboard.writeText(pull.url).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    });
+  };
+  const editable = pull.state === "open" && pull.canEdit;
+  const loading = running === "convertToDraft" || running === "close";
+  useShortcut("m", () => setOpen((o) => !o));
+  useShortcut("l", copyLink);
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Tooltip label="More · M">
+      <Tooltip label={copied ? "Link copied" : "More · M"}>
         <Popover.Trigger asChild>
           <button
             type="button"
             aria-label="More"
-            disabled={disabled}
             aria-busy={loading}
-            className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-50 aria-busy:opacity-100 data-[state=open]:bg-bg-active"
+            className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle hover:bg-bg-hover hover:text-fg aria-busy:opacity-100 data-[state=open]:bg-bg-active"
           >
-            <ActionIcon icon={Ellipsis} loading={loading} size={15} />
+            {copied ? <Check size={15} /> : <ActionIcon icon={Ellipsis} loading={loading} size={15} />}
           </button>
         </Popover.Trigger>
       </Tooltip>
       <Popover.Portal>
         <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-lg border border-border bg-bg-raised p-1 shadow-xl shadow-black/30">
-          {!pull.draft && <MenuItem title="Convert to draft" detail="Not ready for review yet." icon={<GitPullRequestDraft size={14} />} onClick={() => run("convertToDraft")} />}
-          <MenuItem
-            title={confirmClose ? "Click again to close it" : "Close pull request"}
-            detail={confirmClose ? `Closes #${pull.number} without merging. It can be reopened.` : "Without merging."}
-            icon={<GitPullRequestClosed size={14} />}
-            danger
-            onClick={() => (confirmClose ? run("close") : setConfirmClose(true))}
-          />
+          <MenuItem title="Copy link" detail="To the pull request on GitHub · L" icon={<Link size={14} />} onClick={copyLink} />
+          {editable && !pull.draft && (
+            <MenuItem title="Convert to draft" detail="Not ready for review yet." icon={<GitPullRequestDraft size={14} />} disabled={busy} onClick={() => run("convertToDraft")} />
+          )}
+          {editable && (
+            <MenuItem
+              title={confirmClose ? "Click again to close it" : "Close pull request"}
+              detail={confirmClose ? `Closes #${pull.number} without merging. It can be reopened.` : "Without merging."}
+              icon={<GitPullRequestClosed size={14} />}
+              danger
+              disabled={busy}
+              onClick={() => (confirmClose ? run("close") : setConfirmClose(true))}
+            />
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

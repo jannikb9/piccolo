@@ -390,7 +390,7 @@ query($owner: String!, $name: String!, $number: Int!) {
     pullRequest(number: $number) {
       ...PulseFields
       id number title url body bodyHTML state isDraft createdAt updatedAt
-      repository { nameWithOwner viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod
+      repository { nameWithOwner defaultBranchRef { name } viewerPermission mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed viewerDefaultMergeMethod
         squashMergeCommitTitle squashMergeCommitMessage mergeCommitTitle mergeCommitMessage }
       headRefName headRepositoryOwner { login } baseRefName additions deletions changedFiles
       allCommits: commits { totalCount }
@@ -471,6 +471,7 @@ export type RawDetail = {
   updatedAt: string;
   repository: {
     nameWithOwner: string;
+    defaultBranchRef: { name: string } | null;
     viewerPermission: string | null;
     mergeCommitAllowed: boolean;
     squashMergeAllowed: boolean;
@@ -756,6 +757,7 @@ export function toDetail(raw: RawDetail): PullDetail {
     headRef: raw.headRefName,
     headOwner: raw.headRepositoryOwner?.login ?? raw.repository.nameWithOwner.split("/")[0],
     baseRef: raw.baseRefName,
+    defaultBranch: raw.repository.defaultBranchRef?.name ?? null,
     additions: raw.additions,
     deletions: raw.deletions,
     changedFiles: raw.changedFiles,

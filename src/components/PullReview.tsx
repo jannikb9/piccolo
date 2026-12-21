@@ -7,7 +7,7 @@ import { ReviewGroup } from "./WorktreeReview";
 /**
  * A pull request's code in the worktree that has its branch, for Files changed: the
  * changed files beside the diff, with local comments and agents. Its own query client, as it sits
- * in the pull request view. The diff's controls and the agents are in the pull request's rows:
+ * in the pull request view. The diff's controls and the agents are in the pull request's row of tabs:
  * `PullAgentActions` and `PullDiffControls`.
  */
 export function PullReview({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
@@ -18,7 +18,7 @@ export function PullReview({ repo, worktree }: { repo: Repo; worktree: Worktree 
   );
 }
 
-/** The worktree's agents (Review, Address and its sessions), for a pull request's branch row. */
+/** The worktree's agents (Review or Request changes, and its sessions), for a pull request's row of tabs. */
 export function PullAgentActions({ worktree }: { worktree: Worktree }) {
   return (
     <QueryClientProvider client={queryClient}>

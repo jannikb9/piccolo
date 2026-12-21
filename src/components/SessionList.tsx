@@ -1,7 +1,6 @@
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu";
-import * as Popover from "@radix-ui/react-popover";
 import { Check, ChevronDown, Copy, LoaderCircle, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useCopyPrompt, useRequestReview, useSendComments, useSessionActivity, useSessions, useStopRequest } from "../lib/queries";
 import { agentLabel, cn, modelLabel } from "../lib/utils";
 import type { AgentSession, ReviewRequest, SessionActivity, Worktree } from "../types";
@@ -78,139 +77,6 @@ type AgentState = "running" | "busy" | "idle";
 function stateOf(session: AgentSession, request: ReviewRequest | undefined): AgentState {
   if (session.status === "busy" || (!!request && isUnderway(request))) return "busy";
   return session.running ? "running" : "idle";
-}
-
-/**
- * The toolbar's agents, like a pull request's reviewers: one overlapping mark per agent on the
- * branch, which fan out on hover and open the panel listing them; a spinner on a mark shows it's at
- * work. Only shows what's going on; asking for reviews and sending comments are the buttons beside it.
- */
-export function AgentsButton({ worktree }: { worktree: Worktree }) {
-  const { current, requestOf } = useAgents(worktree);
-  const [open, setOpen] = useState(false);
-  // Opened by a click, it stays until dismissed; opened by hovering, until the pointer leaves.
-  const [pinned, setPinned] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  useEffect(() => () => clearTimeout(timer.current), []);
-  const hover = (show: boolean) => {
-    clearTimeout(timer.current);
-    if (pinned) return;
-    timer.current = setTimeout(() => setOpen(show), show ? 120 : 200);
-  };
-  const close = () => {
-    clearTimeout(timer.current);
-    setOpen(false);
-    setPinned(false);
-  };
-  const contentRef = useRef<HTMLDivElement>(null);
-
-  // One mark per agent, in list order, busy when any of its sessions is.
-  const agents = new Map<string, AgentState>();
-  const mark = (agent: string, state: AgentState) => {
-    const was = agents.get(agent);
-    if (was !== "busy" && (state !== "idle" || !was)) agents.set(agent, state);
-  };
-  for (const session of current) mark(session.agent, stateOf(session, requestOf(session)));
-  const marks = [...agents];
-
-  if (marks.length === 0) return null;
-
-  return (
-    <Popover.Root
-      open={open}
-      onOpenChange={(next) => {
-        if (next) setOpen(true);
-        else close();
-      }}
-    >
-      <Popover.Trigger asChild>
-        <button
-          type="button"
-          aria-label="Agents on this branch"
-          onPointerEnter={() => hover(true)}
-          onPointerLeave={() => hover(false)}
-          onClick={(e) => {
-            // Radix would toggle; a click on a popover opened by hovering keeps it open instead.
-            e.preventDefault();
-            clearTimeout(timer.current);
-            if (open && pinned) close();
-            else {
-              setOpen(true);
-              setPinned(true);
-            }
-          }}
-          className="group/agents flex h-7 shrink-0 items-center rounded-md px-1"
-        >
-          {/* Overlapped at rest; hovering fans the marks out and the toolbar makes room for them. */}
-          {marks.map(([agent, state], i) => (
-            <span
-              key={agent}
-              style={{ zIndex: marks.length - i }}
-              className={cn(
-                "relative grid size-6 shrink-0 place-items-center rounded-full bg-bg-raised ring-2 ring-bg transition-[margin] duration-200 ease-out",
-                i > 0 && "-ml-[9px] group-hover/agents:ml-1 group-data-[state=open]/agents:ml-1",
-              )}
-            >
-              <span className="absolute inset-0 rounded-full border border-border" />
-              <AgentIcon name={agent} className="size-3.5" />
-              <StateBadge state={state} />
-            </span>
-          ))}
-        </button>
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Content
-          ref={contentRef}
-          tabIndex={-1}
-          align="end"
-          sideOffset={6}
-          onPointerEnter={() => hover(true)}
-          onPointerLeave={() => hover(false)}
-          // Hovering mustn't take focus from the diff; a click gives it to the panel.
-          onOpenAutoFocus={(e) => {
-            e.preventDefault();
-            if (pinned) contentRef.current?.focus();
-          }}
-          onCloseAutoFocus={(e) => e.preventDefault()}
-          className="z-40 max-h-[min(560px,calc(100vh-80px))] w-[340px] max-w-[calc(100vw-32px)] overflow-y-auto rounded-lg border border-border bg-bg-raised p-2 shadow-xl shadow-black/30 outline-none"
-        >
-          <AgentsPanel worktree={worktree} />
-        </Popover.Content>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
-
-/** A dot on an agent's mark for its state: green running, a spinner while busy. */
-function StateBadge({ state }: { state: AgentState }) {
-  if (state === "busy") return <LoaderCircle className="absolute -right-1 -bottom-1 size-3 animate-spin rounded-full bg-bg text-mod" />;
-  if (state === "running") return <span className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-add ring-2 ring-bg" />;
-  return null;
-}
-
-/** The agents on a worktree and what each is doing. */
-function AgentsPanel({ worktree }: { worktree: Worktree }) {
-  const { activity, requestOf, current, author } = useAgents(worktree);
-  return (
-    <section>
-      <h3 className="flex h-6 items-center pl-2 text-[11px] font-medium text-fg-faint">On this branch</h3>
-      <ul className="flex flex-col">
-        {current.map((session) => {
-          const request = requestOf(session);
-          return (
-            <SessionRow
-              key={session.id}
-              session={session}
-              request={request}
-              state={stateOf(session, request)}
-              author={session.id === author?.id}
-              written={activity.written[session.id] ?? 0}
-            />
-          );
-        })}
-      </ul>
-    </section>
-  );
 }
 
 /** An agent or session in the panel: its mark, name and what it's doing, then `action`. */
@@ -430,33 +296,33 @@ function ModelName({ session }: { session: AgentSession }) {
   return <span className="shrink-0 text-[11px] text-fg-subtle">{modelLabel(session.model)}</span>;
 }
 
-/** The menu's item copying the prompt, after the sessions on the branch if there are any. */
-function CopyItem({ after, onSelect }: { after: boolean; onSelect: () => void }) {
+/** A menu's item copying the prompt of the section it's in. */
+function CopyItem({ onSelect }: { onSelect: () => void }) {
   return (
-    <>
-      {after && <DropdownMenuPrimitive.Separator className="-mx-1 my-1 h-px bg-border" />}
-      <DropdownMenuPrimitive.Item onSelect={onSelect} className={menuItem}>
-        <Copy className="size-3.5" />
-        <span className="text-fg">Copy prompt</span>
-        <span className="truncate text-[11px] text-fg-subtle">for any agent</span>
-      </DropdownMenuPrimitive.Item>
-    </>
+    <DropdownMenuPrimitive.Item onSelect={onSelect} className={menuItem}>
+      <Copy className="size-3.5" />
+      <span className="text-fg">Copy prompt</span>
+      <span className="truncate text-[11px] text-fg-subtle">for any agent</span>
+    </DropdownMenuPrimitive.Item>
   );
 }
 
 /**
- * "Review": asks for a review of the branch. Another round goes to the session that reviewed it
- * last, while it's connected (also with ⌘⇧R); otherwise a click opens the menu. The menu asks any
- * other connected session instead, or copies a prompt to paste into any agent; that agent shows up
- * here once it starts on the review.
+ * The worktree's one button for its agents. With comments an agent hasn't been sent it reads
+ * "Request changes N" and a click (or ⌘⇧↩) sends them to the author, the session building the
+ * branch; otherwise it reads "Review" and a click (or ⌘⇧R) asks the session that reviewed last for
+ * another round. Without a session to send to, the whole button opens its menu. The menu has both:
+ * the other connected sessions to send the comments to or to ask for a review, a prompt to copy for
+ * any agent (it shows up here once it starts), and the sessions on the branch with what each is
+ * doing. An agent sent the comments becomes the author.
  */
-export function ReviewButton({ worktree }: { worktree: Worktree }) {
+export function AgentButton({ worktree }: { worktree: Worktree }) {
   const { activity, current, author, requestOf } = useAgents(worktree);
   const review = useRequestReview(worktree);
+  const send = useSendComments(worktree);
   const copy = useCopyPrompt(worktree);
   const [copied, markCopied] = useJustDone();
-  const busy = review.isPending || copy.isPending;
-  const copyPrompt = () => copy.mutate("review", { onSuccess: markCopied });
+  const busy = review.isPending || send.isPending || copy.isPending;
 
   const connected = current.filter((s) => s.reachable);
   // Requests come newest first. The author reviewing its own work isn't worth a click.
@@ -464,142 +330,122 @@ export function ReviewButton({ worktree }: { worktree: Worktree }) {
     (r) => r.kind === "review" && r.sessionId !== author?.id && connected.some((s) => s.id === r.sessionId),
   );
   const again = connected.find((s) => s.id === lastReview?.sessionId) ?? null;
-  const others = connected.filter((s) => s.id !== again?.id);
   const askAgain = again ? () => review.mutate(again.id) : null;
-  const shortcutAction = busy ? null : askAgain;
-  useShortcut("r", shortcutAction);
+  const reviewShortcut = busy ? null : askAgain;
+  useShortcut("r", reviewShortcut);
 
-  return (
-    <SplitButton
-      tooltip={
-        again ? (
-          <span className="flex flex-col gap-0.5">
-            <TooltipLine shortcut={shortcutAction && "⌘⇧R"}>Ask {sessionName(again)} to review the branch again</TooltipLine>
-            {stateOf(again, requestOf(again)) === "busy" && <span className="text-fg-subtle">It's at work right now</span>}
-          </span>
-        ) : (
-          "Ask for a review of the branch"
-        )
-      }
-      disabled={busy}
-      onClick={askAgain}
-      menuLabel="Ask for a review elsewhere"
-      menu={
-        <>
-          {others.length > 0 && (
-            <>
-              <DropdownMenuPrimitive.Label className={menuLabel}>Ask a session</DropdownMenuPrimitive.Label>
-              {others.map((session) => (
-                <DropdownMenuPrimitive.Item key={session.id} onSelect={() => review.mutate(session.id)} className={menuItem}>
-                  <AgentIcon name={session.agent} className="size-3.5" />
-                  <span className="min-w-0 flex-1 truncate text-fg">{sessionName(session)}</span>
-                  <ModelName session={session} />
-                  {session.id === author?.id && <span className="text-[11px] text-fg-subtle">Author</span>}
-                </DropdownMenuPrimitive.Item>
-              ))}
-            </>
-          )}
-          <CopyItem after={others.length > 0} onSelect={copyPrompt} />
-        </>
-      }
-    >
-      <ButtonIcon agent={busy ? undefined : again?.agent} bot={ReviewerBot} copied={copied} />
-      {/* A narrow toolbar keeps the mark. */}
-      <span className="hidden @2xl:inline">{copied ? "Copied" : "Review"}</span>
-    </SplitButton>
-  );
-}
-
-/**
- * "Request changes N": sends the comments an agent hasn't been sent, to address: those it was never
- * asked about and those with something new. Disabled while it has them all, which is when it's at
- * work on them: until a comment is added, or the request is stopped in the agents panel. The author,
- * the session building the branch, is what a click (or ⌘⇧↩) sends to; without one the whole button
- * is a menu of the connected sessions (a reviewer can be asked to make its own suggestions) and a
- * copied prompt for any agent. An agent asked becomes the author.
- */
-export function AddressButton({ worktree }: { worktree: Worktree }) {
-  const { activity, current, author, requestOf } = useAgents(worktree);
-  const send = useSendComments(worktree);
-  const copy = useCopyPrompt(worktree);
-  const [copied, markCopied] = useJustDone();
-  const busy = send.isPending || copy.isPending;
-  const copyPrompt = () => copy.mutate("implement", { onSuccess: markCopied });
   const toSend = (session: AgentSession) => activity.toSend[session.id] ?? activity.open;
-
   const threads = author ? toSend(author) : activity.open;
-  const others = current.filter((s) => s.reachable && s.id !== author?.id);
+  /** Comments wait to be sent: the button sends them. */
+  const requesting = threads.length > 0;
+  const sendToAuthor = author ? () => send.mutate(author.id) : null;
+  const sendShortcut = busy || !requesting ? null : sendToAuthor;
+  useShortcut("enter", sendShortcut);
   // A copied prompt becomes an agent's work once it takes it on, which can take a while, or never.
   const starting = activity.requests.some((r) => r.kind === "implement" && isUnderway(r) && !r.sessionId);
-  const empty = threads.length === 0;
   const atWork = !!author && activity.requests.some((r) => r.kind === "implement" && isUnderway(r) && r.sessionId === author.id);
-  const sendToAuthor = author ? () => send.mutate(author.id) : null;
-  const shortcutAction = busy || empty ? null : sendToAuthor;
-  useShortcut("enter", shortcutAction);
+  const working = current.some((s) => stateOf(s, requestOf(s)) === "busy");
 
-  const tooltip =
-    activity.open.length === 0
-      ? "No comments to address"
-      : empty && author
-        ? atWork
-          ? `${sessionName(author)} is addressing the comments`
-          : `${sessionName(author)} has every comment`
-        : author
-          ? `Send to ${sessionName(author)}: ${plural(threads.length, "comment")}`
-          : `Ask an agent to address ${plural(threads.length, "comment")}`;
+  // A click's session isn't in its own list.
+  const reviewers = requesting ? connected : connected.filter((s) => s.id !== again?.id);
+  const builders = connected.filter((s) => s.id !== author?.id);
+
+  const tooltip = requesting ? (
+    <span className="flex flex-col gap-0.5">
+      <TooltipLine shortcut={sendShortcut && "⌘⇧↩"}>
+        {author ? `Send to ${sessionName(author)}: ${plural(threads.length, "comment")}` : `Ask an agent to address ${plural(threads.length, "comment")}`}
+      </TooltipLine>
+      <span className="text-fg-subtle">{startedBy(threads, activity)}</span>
+      {!author && starting && <span className="text-fg-subtle">A copied prompt hasn't been taken on yet</span>}
+    </span>
+  ) : (
+    <span className="flex flex-col gap-0.5">
+      <TooltipLine shortcut={reviewShortcut && "⌘⇧R"}>
+        {again ? `Ask ${sessionName(again)} to review the branch again` : "Ask for a review of the branch"}
+      </TooltipLine>
+      {again && stateOf(again, requestOf(again)) === "busy" && <span className="text-fg-subtle">It's at work right now</span>}
+      {author && activity.open.length > 0 && (
+        <span className="text-fg-subtle">
+          {atWork ? `${sessionName(author)} is addressing the comments` : `${sessionName(author)} has every comment`}
+        </span>
+      )}
+    </span>
+  );
+
+  const reviewItems = (
+    <>
+      <DropdownMenuPrimitive.Label className={menuLabel}>Ask for a review</DropdownMenuPrimitive.Label>
+      {reviewers.map((session) => (
+        <DropdownMenuPrimitive.Item key={session.id} onSelect={() => review.mutate(session.id)} className={menuItem}>
+          <AgentIcon name={session.agent} className="size-3.5" />
+          <span className="min-w-0 flex-1 truncate text-fg">{sessionName(session)}</span>
+          <ModelName session={session} />
+          {session.id === author?.id && <span className="text-[11px] text-fg-subtle">Author</span>}
+        </DropdownMenuPrimitive.Item>
+      ))}
+      <CopyItem onSelect={() => copy.mutate("review", { onSuccess: markCopied })} />
+    </>
+  );
+  const sendItems = (
+    <>
+      <DropdownMenuPrimitive.Label className={menuLabel}>Send {plural(threads.length, "comment")}</DropdownMenuPrimitive.Label>
+      {builders.map((session) => (
+        <DropdownMenuPrimitive.Item key={session.id} disabled={toSend(session).length === 0} onSelect={() => send.mutate(session.id)} className={menuItem}>
+          <AgentIcon name={session.agent} className="size-3.5" />
+          <span className="min-w-0 flex-1 truncate text-fg">{sessionName(session)}</span>
+          <ModelName session={session} />
+          {requestOf(session)?.kind === "review" && <span className="text-[11px] text-fg-subtle">Reviewer</span>}
+          <span className="tabular text-[11px] text-fg-subtle">{toSend(session).length === 0 ? "Has all" : toSend(session).length}</span>
+        </DropdownMenuPrimitive.Item>
+      ))}
+      <CopyItem onSelect={() => copy.mutate("implement", { onSuccess: markCopied })} />
+    </>
+  );
+  const separator = <DropdownMenuPrimitive.Separator className="-mx-1 my-1 h-px bg-border" />;
 
   return (
     <SplitButton
-      tooltip={
-        <span className="flex flex-col gap-0.5">
-          <TooltipLine shortcut={shortcutAction && "⌘⇧↩"}>{tooltip}</TooltipLine>
-          {!empty && <span className="text-fg-subtle">{startedBy(threads, activity)}</span>}
-          {empty && author && activity.open.length > 0 && (
-            <span className="text-fg-subtle">
-              {atWork ? "Add a comment, or stop waiting in the agents panel" : "Add a comment to send more"}
-            </span>
-          )}
-          {!empty && !author && starting && <span className="text-fg-subtle">A copied prompt hasn't been taken on yet</span>}
-        </span>
-      }
-      disabled={busy || empty}
-      onClick={sendToAuthor}
-      menuLabel="Send the comments elsewhere"
+      tooltip={tooltip}
+      disabled={busy}
+      onClick={requesting ? sendToAuthor : askAgain}
+      menuLabel={requesting ? "Send the comments elsewhere, or ask for a review" : "Ask for a review elsewhere"}
       menu={
         <>
-          {others.length > 0 && (
+          {requesting && sendItems}
+          {requesting && separator}
+          {reviewItems}
+          {current.length > 0 && (
             <>
-              <DropdownMenuPrimitive.Label className={menuLabel}>{author ? "Send to another session" : "Send to a session"}</DropdownMenuPrimitive.Label>
-              {others.map((session) => (
-                <DropdownMenuPrimitive.Item
-                  key={session.id}
-                  disabled={toSend(session).length === 0}
-                  onSelect={() => send.mutate(session.id)}
-                  className={menuItem}
-                >
-                  <AgentIcon name={session.agent} className="size-3.5" />
-                  <span className="min-w-0 flex-1 truncate text-fg">{sessionName(session)}</span>
-                  <ModelName session={session} />
-                  {requestOf(session)?.kind === "review" && <span className="text-[11px] text-fg-subtle">Reviewer</span>}
-                  <span className="tabular text-[11px] text-fg-subtle">
-                    {toSend(session).length === 0 ? "Has all" : toSend(session).length}
-                  </span>
-                </DropdownMenuPrimitive.Item>
-              ))}
+              {separator}
+              <DropdownMenuPrimitive.Label className={menuLabel}>On this branch</DropdownMenuPrimitive.Label>
+              <ul className="flex flex-col">
+                {current.map((session) => {
+                  const request = requestOf(session);
+                  return (
+                    <SessionRow
+                      key={session.id}
+                      session={session}
+                      request={request}
+                      state={stateOf(session, request)}
+                      author={session.id === author?.id}
+                      written={activity.written[session.id] ?? 0}
+                    />
+                  );
+                })}
+              </ul>
             </>
           )}
-          <CopyItem after={others.length > 0} onSelect={copyPrompt} />
         </>
       }
     >
-      <ButtonIcon agent={busy || empty ? undefined : author?.agent} bot={BuilderBot} copied={copied} />
-      {/* A narrow toolbar keeps the mark and the count. */}
-      <span className="hidden @3xl:inline">{copied ? "Copied" : "Request changes"}</span>
-      {!copied && !empty && (
-        <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10.5px] font-semibold text-accent-fg">
-          {threads.length}
-        </span>
+      <ButtonIcon agent={busy ? undefined : requesting ? author?.agent : again?.agent} bot={requesting ? BuilderBot : ReviewerBot} copied={copied} />
+      {/* A narrow row keeps the mark and the count. */}
+      <span className="hidden @2xl:inline">{copied ? "Copied" : requesting ? "Request changes" : "Review"}</span>
+      {!copied && requesting && (
+        <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10.5px] font-semibold text-accent-fg">{threads.length}</span>
       )}
+      {/* An agent on the branch is at work; the menu says which. */}
+      {working && <LoaderCircle className="size-3 animate-spin text-mod" />}
     </SplitButton>
   );
 }

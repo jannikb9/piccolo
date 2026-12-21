@@ -86,6 +86,7 @@ function detail() {
     viewerCanMergeAsAdmin: false,
     repository: {
       nameWithOwner: GITHUB.repo,
+      defaultBranchRef: { name: "main" },
       viewerPermission: "ADMIN",
       mergeCommitAllowed: true,
       squashMergeAllowed: true,

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { ArrowLeft, FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
+import { FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queryClient, useChangedFiles, useCommits, useCreateGithubPull, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
 import { agentLabel, ago, cn } from "../lib/utils";
@@ -15,8 +15,8 @@ import { SplitButton } from "./SessionList";
 import { moveToGithub, useMovingAsDraft } from "./LocalPulls";
 
 /**
- * A local pull request, laid out as a GitHub one: its title and actions, its branch with the
- * agents, and Overview (its description), which it opens on as a GitHub one does, and Files
+ * A local pull request, laid out as a GitHub one: its state, title and actions, then its tabs
+ * with the agents: Overview (its description), which it opens on as a GitHub one does, and Files
  * changed (the worktree's review). `leading` goes first in the header: with the sidebar hidden, the button to show it.
  */
 export function LocalPullView({ id, leading }: { id: number; leading?: ReactNode }) {
@@ -48,8 +48,9 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
 
   return (
     <main className="flex h-full min-w-0 flex-col bg-bg">
-      <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
+      <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2.5 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
         {leading}
+        {pull && <LocalBadge id={pull.id} state={entry?.state ?? (pull.closed ? "closed" : "open")} />}
         {pull ? (
           <Tooltip label={pull.title}>
             <h1 className="selectable min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg">{pull.title}</h1>
@@ -59,6 +60,11 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
         )}
         {pull && (
           <span className="ml-auto flex shrink-0 items-center gap-1">
+            {entry && !pull.closed && !entry.github && (
+              <span className="mr-1 flex">
+                <CreateOnGitHub pull={pull} entry={entry} />
+              </span>
+            )}
             <IconButton label="Edit the title and description" onClick={edit}>
               <Pencil size={14} />
             </IconButton>
@@ -75,25 +81,13 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
         )}
       </header>
       {pull && (
-        <div className="@container flex h-11 shrink-0 items-center gap-2.5 border-b border-border-subtle px-5">
-          <LocalBadge id={pull.id} state={entry?.state ?? (pull.closed ? "closed" : "open")} />
-          <span className="truncate text-[12.5px] text-fg-subtle">{entry?.repo.name}</span>
-          <BranchRef branch={pull.branch} base={entry?.base?.replace(/^origin\//, "") ?? null} />
-          {entry && (
-            <span className="ml-auto flex shrink-0 items-center gap-2">
-              {!pull.closed && !entry.github && <CreateOnGitHub pull={pull} entry={entry} />}
-              <PullAgentActions worktree={entry.worktree} />
-            </span>
-          )}
-        </div>
-      )}
-      {pull && (
         <nav className="@container flex shrink-0 items-center gap-1 border-b border-border-subtle px-5">
           <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")} icon={<DiscussionIcon />} label="Overview" />
           <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={files?.length} lines={files && lineCounts(files)} />
-          {tab === "files" && entry && (
+          {entry && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
-              <PullDiffControls repo={entry.repo} worktree={entry.worktree} />
+              {tab === "files" && <PullDiffControls repo={entry.repo} worktree={entry.worktree} />}
+              <PullAgentActions worktree={entry.worktree} />
             </span>
           )}
         </nav>
@@ -165,24 +159,9 @@ function LocalBadge({ id, state }: { id: number; state: WorktreeEntry["state"] }
   );
 }
 
-/** The branch and the one it goes into, as a GitHub pull request shows them. */
-function BranchRef({ branch, base }: { branch: string; base: string | null }) {
-  return (
-    <span className="flex min-w-0 items-center gap-1 font-mono text-[11.5px] text-fg-subtle">
-      <GitBranch size={12} className="shrink-0" />
-      <span className="min-w-0 max-w-72 truncate rounded bg-accent-soft px-1.5 py-0.5 text-accent">{branch}</span>
-      {base && (
-        <>
-          <ArrowLeft size={11} className="shrink-0 rotate-180 text-fg-faint" />
-          <span className="shrink-0 rounded bg-bg-active px-1.5 py-0.5">{base}</span>
-        </>
-      )}
-    </span>
-  );
-}
-
 /**
- * Laid out as a GitHub pull request's Overview: who opened it on a line, then its description,
+ * Laid out as a GitHub pull request's Overview: who opened it on a line, with the branch it goes
+ * into when that isn't the repository's default one, then its description,
  * which can be edited here as well as with `piccolo pr edit`. Without GitHub's checks and bots
  * beside it, it's one centered column.
  */
@@ -197,6 +176,8 @@ function Conversation({
   editing: boolean;
   onEditing: (editing: boolean) => void;
 }) {
+  const local = (branch: string | null | undefined) => branch?.replace(/^origin\//, "");
+  const base = local(entry?.base);
   return (
     <div className="mx-auto max-w-[860px] space-y-6 px-6 pt-5 pb-16">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[12.5px] text-fg-subtle">
@@ -205,6 +186,11 @@ function Conversation({
           <span className="font-medium text-fg-muted">{pull.authorName ? agentLabel(pull.authorName) : "You"}</span>
           <span>opened {ago(pull.createdAt)}</span>
         </span>
+        {base && base !== local(entry?.repo.defaultBranch) && (
+          <span className="flex min-w-0 items-center gap-1.5">
+            into <span className="min-w-0 max-w-72 truncate rounded bg-bg-active px-1.5 py-0.5 font-mono text-[11.5px]">{base}</span>
+          </span>
+        )}
         {entry && <Size entry={entry} />}
         {pull.updatedAt > pull.createdAt + 60_000 && <span className="text-fg-faint">edited {ago(pull.updatedAt)}</span>}
         {entry?.github && (

@@ -16,7 +16,7 @@ import { CommitPicker } from "./CommitPicker";
 import { BranchComments } from "./Comments";
 import { DiffView, type DiffViewHandle } from "./DiffView";
 import { PushButton } from "./PushButton";
-import { AddressButton, AgentsButton, ReviewButton } from "./SessionList";
+import { AgentButton } from "./SessionList";
 import { CheckBox, Skeleton, Tooltip } from "./ui";
 
 export function ReviewPane({
@@ -131,15 +131,9 @@ export function ReviewPane({
 /** Narrower than this, the diff pane shows unified diffs: split halves would wrap nearly every line. */
 const SPLIT_MIN_WIDTH = 768;
 
-/** A worktree's agents: asking for a review, to address the comments, and the sessions on it. */
+/** A worktree's agents: asking for a review or to address the comments, and the sessions on it. */
 export function AgentActions({ worktree }: { worktree: Worktree }) {
-  return (
-    <>
-      <ReviewButton worktree={worktree} />
-      <AddressButton worktree={worktree} />
-      <AgentsButton worktree={worktree} />
-    </>
-  );
+  return <AgentButton worktree={worktree} />;
 }
 
 /**

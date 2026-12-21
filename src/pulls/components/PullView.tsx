@@ -1,8 +1,8 @@
 import {
   ArrowLeft,
+  ArrowUpRight,
   ChevronRight,
   CircleAlert,
-  Link,
   FileDiff,
   GitBranch,
   GitMerge,
@@ -27,7 +27,7 @@ import { Checks } from "./Checks";
 import { Failures } from "./Failures";
 import { Bots, People, splitConversation } from "./Conversation";
 import { ConversationProvider } from "./Reply";
-import { Actions } from "./Actions";
+import { Actions, canMarkReady, MoreMenu, PullActionsProvider, ReadyButton, UpdateBranch } from "./Actions";
 import { LinearButton, LinearLinks } from "./Linear";
 import { Labels } from "./Metadata";
 import { Html } from "./Html";
@@ -114,52 +114,37 @@ export function PullView({
     // Only when what's unpushed changes: the pull request read again is no push.
   }, [unpushed]);
 
-  return (
+  const view = (
     <main className="flex h-full min-w-0 flex-col bg-bg">
-      <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
+      {/* What it is: its state, title and number, and what can be done to it. */}
+      <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2.5 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
         {leading}
         {previous && (
           <IconButton label={`Back to ${previous.replace(/^[^/]+\//, "")}`} onClick={() => select(previous)} className="-ml-2">
             <ArrowLeft size={14} />
           </IconButton>
         )}
-        {pull ? (
-          <HeaderTitle pull={pull} />
-        ) : (
-          <h1 className="min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg-faint">#{number}</h1>
+        {pull && <StateBadge pull={pull} />}
+        {pull ? <HeaderTitle pull={pull} /> : <NumberLink repo={repo} number={number} url={url} />}
+        {pull && (
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            <FreshnessMark freshness={freshness} />
+            <Actions pull={pull} unmerged={localChanges(local.worktree)} />
+            <CopyButton text={pull.headRef} label={`Copy branch ${pull.headRef}`} icon={GitBranch} shortcut="b" />
+            <LinearButton pull={pull} />
+            <MoreMenu pull={pull} />
+          </span>
         )}
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          {pull && <Actions pull={pull} unmerged={localChanges(local.worktree)} />}
-          {pull && <span className="mx-1 h-4 w-px bg-border-subtle" />}
-          {pull && <CopyButton text={pull.headRef} label={`Copy branch ${pull.headRef}`} icon={GitBranch} shortcut="b" />}
-          <CopyButton text={url} label="Copy link" icon={Link} shortcut="l" />
-          <IconButton label="Open on GitHub · O" onClick={() => openLink(url)}>
-            <GitHubMark />
-          </IconButton>
-          {pull && <LinearButton pull={pull} />}
-        </span>
       </header>
       {pull && (
-        // The branch: its state and where it goes, and the agents on its worktree. A size container, as the review's toolbar is: its buttons show their labels where there's room.
-        <div className="@container flex h-11 shrink-0 items-center gap-2.5 border-b border-border-subtle px-5">
-          <StateBadge pull={pull} />
-          <span className="truncate text-[12.5px] text-fg-subtle">{repo}</span>
-          <BranchRef pull={pull} />
-          <FreshnessMark freshness={freshness} />
-          {local.worktree && (
-            <span className="ml-auto flex shrink-0 items-center gap-2">
-              <PullAgentActions worktree={local.worktree} />
-            </span>
-          )}
-        </div>
-      )}
-      {pull && (
+        // Its two views, and what's done while reading them: the diff's controls and the agents on its worktree. A size container, as the review's toolbar is: its buttons show their labels where there's room.
         <nav className="@container flex shrink-0 items-center gap-1 border-b border-border-subtle px-5">
           <TabButton active={tab === "conversation"} onClick={() => setTab("conversation")} icon={<DiscussionIcon />} label="Overview" />
           <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={pull.changedFiles} lines={pull} />
-          {review && local.repo && local.worktree && (
+          {local.worktree && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
-              <PullDiffControls repo={local.repo} worktree={local.worktree} />
+              {review && local.repo && <PullDiffControls repo={local.repo} worktree={local.worktree} />}
+              <PullAgentActions worktree={local.worktree} />
             </span>
           )}
         </nav>
@@ -187,6 +172,8 @@ export function PullView({
       </div>
     </main>
   );
+  // Its buttons are in the header and on Overview, and wait for each other.
+  return pull ? <PullActionsProvider pull={pull}>{view}</PullActionsProvider> : view;
 }
 
 /** GitHub's mark (the Octocat), in the button's color. */
@@ -252,12 +239,11 @@ function HeaderTitle({ pull }: { pull: PullDetail }) {
       </span>
     );
   return (
-    <span className="group/title flex min-w-0 items-center gap-1">
+    <span className="group/title flex min-w-0 items-center gap-1.5">
       <Tooltip label={pull.title}>
-        <h1 className="selectable min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg">
-          {pull.title} <span className="font-normal text-fg-faint">#{pull.number}</span>
-        </h1>
+        <h1 className="selectable min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg">{pull.title}</h1>
       </Tooltip>
+      <NumberLink repo={pull.repo} number={pull.number} url={pull.url} />
       {pull.canEdit && (
         <IconButton label="Edit the title" onClick={start} className="shrink-0 opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100">
           <Pencil size={14} />
@@ -265,6 +251,18 @@ function HeaderTitle({ pull }: { pull: PullDetail }) {
       )}
       {edit.isError && <span className="shrink-0 text-[12px] text-del">Couldn't change the title</span>}
     </span>
+  );
+}
+
+/** Its number, which opens it on GitHub. */
+function NumberLink({ repo, number, url }: { repo: string; number: number; url: string }) {
+  return (
+    <Tooltip label={`Open ${repo}#${number} on GitHub · O`}>
+      <button type="button" onClick={() => openLink(url)} className="group/number flex shrink-0 items-center text-[20px] tracking-[-0.01em] text-fg-faint hover:text-accent">
+        #{number}
+        <ArrowUpRight size={14} className="text-fg-faint group-hover/number:text-accent" />
+      </button>
+    </Tooltip>
   );
 }
 
@@ -374,6 +372,7 @@ export function TabButton({
   );
 }
 
+/** Its state. A draft the signed-in user may mark ready has the button for it as its other half. */
 function StateBadge({ pull }: { pull: PullDetail }) {
   const [icon, label, className] =
     pull.state === "merged"
@@ -383,10 +382,17 @@ function StateBadge({ pull }: { pull: PullDetail }) {
         : pull.draft
           ? [<GitPullRequestDraft size={14} />, "Draft", "bg-bg-active text-fg-muted"]
           : [<GitPullRequest size={14} />, "Open", "bg-primary text-white"];
+  if (canMarkReady(pull))
+    return (
+      <span className="inline-flex h-6 shrink-0 items-stretch overflow-hidden rounded-full border border-primary/60 text-[12px] font-medium">
+        <span className={cn("flex items-center gap-1.5 pr-2 pl-2.5", className)}>{icon}{label}</span>
+        <ReadyButton pull={pull} />
+      </span>
+    );
   return <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium", className)}>{icon}{label}</span>;
 }
 
-/** Who opened it and how big it is, its stack, people and labels. Its title, state and branch are in the rows above. */
+/** Who opened it, into which branch when it isn't the repository's default one, how big it is, its stack and labels. Its title and state are in the header. */
 function Title({ pull }: { pull: PullDetail }) {
   return (
     <div className="space-y-2.5">
@@ -396,6 +402,11 @@ function Title({ pull }: { pull: PullDetail }) {
           <span className="font-medium text-fg-muted">{pull.author?.login ?? "ghost"}</span>
           <span>opened {ago(pull.createdAt)}</span>
         </span>
+        {pull.defaultBranch && pull.baseRef !== pull.defaultBranch && (
+          <span className="flex min-w-0 items-center gap-1.5">
+            into <span className="min-w-0 max-w-72 truncate rounded bg-bg-active px-1.5 py-0.5 font-mono text-[11.5px]">{pull.baseRef}</span>
+          </span>
+        )}
         <span className="tabular">
 {plural(pull.commitCount, "commit")}</span>
         {pull.headCommit && (
@@ -463,20 +474,6 @@ function FreshnessMark({ freshness }: { freshness: Freshness }) {
   );
 }
 
-/** The branch and the one it goes into. */
-function BranchRef({ pull }: { pull: PullDetail }) {
-  return (
-    <Tooltip label={`${pull.headRef} → ${pull.baseRef}`}>
-      <span className="flex min-w-0 items-center gap-1 font-mono text-[11.5px] text-fg-subtle">
-        <GitBranch size={12} className="shrink-0" />
-        <span className="min-w-0 max-w-72 truncate rounded bg-accent-soft px-1.5 py-0.5 text-accent">{pull.headRef}</span>
-        <ArrowLeft size={11} className="shrink-0 rotate-180 text-fg-faint" />
-        <span className="shrink-0 rounded bg-bg-active px-1.5 py-0.5">{pull.baseRef}</span>
-      </span>
-    </Tooltip>
-  );
-}
-
 /** The four things that decide whether it can merge, at a glance. Each jumps to its section. */
 function Readiness({ pull }: { pull: PullDetail }) {
   const checks = summarizeChecks(pull.checks);
@@ -486,7 +483,9 @@ function Readiness({ pull }: { pull: PullDetail }) {
   const jump = scrollToSection;
   return (
     <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-      <Tile label="Merge" summary={merge} />
+      <Tile label="Merge" summary={merge}>
+        <UpdateBranch pull={pull} />
+      </Tile>
       <Tile label="Checks" summary={checks} onClick={() => jump(document.getElementById("failures") ? "failures" : "checks")} />
       <Tile label="Reviews" summary={reviews} onClick={() => jump("conversation")}>
         <ReviewerFaces pull={pull} />
@@ -504,24 +503,27 @@ const DOT: Record<Tone, string> = {
   neutral: "bg-fg-faint",
 };
 
+/** One of them: a button where it jumps to its section. `children` go at the end of its last line. */
 function Tile({ label, summary, onClick, children }: { label: string; summary: { tone: Tone; title: string; detail: string }; onClick?: () => void; children?: ReactNode }) {
-  return (
-    <button
-      type="button"
-      disabled={!onClick}
-      onClick={onClick}
-      className="flex min-w-0 flex-col items-start gap-1 rounded-lg border border-border-subtle bg-bg-raised px-3 py-2.5 text-left enabled:hover:border-border"
-    >
+  const className = "flex min-w-0 flex-col items-start gap-1 rounded-lg border border-border-subtle bg-bg-raised px-3 py-2.5 text-left";
+  const content = (
+    <>
       <span className="flex w-full items-center gap-1.5 text-[11px] font-semibold tracking-wide text-fg-faint uppercase">
         <span className={cn("size-2 rounded-full", DOT[summary.tone])} />
         {label}
         {onClick && <ChevronRight size={12} className="ml-auto" />}
       </span>
       <span className={cn("text-[14px] font-semibold", toneText[summary.tone])}>{summary.title}</span>
-      <span className="flex w-full min-w-0 items-center gap-2">
+      <span className="flex h-6 w-full min-w-0 items-center gap-2">
         <span className="truncate text-[12px] text-fg-subtle">{summary.detail || " "}</span>
         {children}
       </span>
+    </>
+  );
+  if (!onClick) return <div className={className}>{content}</div>;
+  return (
+    <button type="button" onClick={onClick} className={cn(className, "hover:border-border")}>
+      {content}
     </button>
   );
 }

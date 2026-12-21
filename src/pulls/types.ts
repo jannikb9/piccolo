@@ -205,6 +205,8 @@ export type PullDetail = {
   /** Who owns the repository its branch is in: the base's owner, or a fork's. */
   headOwner: string;
   baseRef: string;
+  /** Its repository's default branch, which most go into; null for an empty repository. */
+  defaultBranch: string | null;
   additions: number;
   deletions: number;
   changedFiles: number;
