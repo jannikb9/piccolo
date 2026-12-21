@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { FileDiff, GitBranch, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
+import { FileDiff, GitBranch, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queryClient, useChangedFiles, useCommits, useCreateGithubPull, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
 import { agentLabel, ago, cn } from "../lib/utils";
@@ -13,6 +13,7 @@ import { Markdown } from "./Markdown";
 import { PullAgentActions, PullDiffControls, PullReview } from "./PullReview";
 import { SplitButton } from "./SessionList";
 import { moveToGithub, useMovingAsDraft } from "./LocalPulls";
+import { PullClosed, PullDraft, PullMerged, PullOpen, StatePill } from "./PullIcons";
 
 /**
  * A local pull request, laid out as a GitHub one: its state, title and actions, then its tabs
@@ -142,19 +143,18 @@ function CreateOnGitHub({ pull, entry }: { pull: LocalPull; entry: WorktreeEntry
 
 function LocalBadge({ id, state }: { id: number; state: WorktreeEntry["state"] }) {
   const draft = useMovingAsDraft(id);
-  const [icon, label, className] = draft
-    ? [<GitPullRequestDraft size={14} />, "Draft", "bg-bg-active text-fg-muted"]
+  const [icon, label, color] = draft
+    ? [<PullDraft size={14} />, "Draft", "text-fg-subtle"]
     : state === "merged"
-      ? [<GitMerge size={14} />, "Merged", "bg-merged text-white"]
+      ? [<PullMerged size={14} />, "Merged", "text-merged"]
       : state === "closed"
-        ? [<GitPullRequestClosed size={14} />, "Closed", "bg-del text-white"]
-        : [<GitPullRequest size={14} />, "Local", "bg-accent text-white"];
+        ? [<PullClosed size={14} />, "Closed", "text-del"]
+        : [<PullOpen size={14} />, "Local", "text-accent"];
   return (
     <Tooltip label={draft ? "Opened on GitHub as a draft" : "On this computer only: it isn't on GitHub"}>
-      <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium", className)}>
-        {icon}
+      <StatePill icon={icon} color={color}>
         {label}
-      </span>
+      </StatePill>
     </Tooltip>
   );
 }

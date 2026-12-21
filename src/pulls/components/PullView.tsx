@@ -4,10 +4,6 @@ import {
   CircleAlert,
   FileDiff,
   GitBranch,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
   Layers,
   Link,
   Pencil,
@@ -40,6 +36,7 @@ import { PullAgentActions, PullDiffControls, PullReview } from "../../components
 import { RequestChangesProvider } from "../../components/RequestBotChanges";
 import { usePullWorktree } from "../../lib/queries";
 import { Avatar, CopyButton, IconButton, scrollToSection, Skeleton, Tooltip } from "./ui";
+import { PullClosed, PullDraft, PullMerged, PullOpen, StatePill } from "../../components/PullIcons";
 
 export function PullView({
   repo,
@@ -350,8 +347,8 @@ export function TabButton({
         type="button"
         onClick={onClick}
         className={cn(
-          "-mb-px flex h-9 items-center gap-2 border-b-2 px-3 text-[13px]",
-          active ? "border-tab font-semibold text-fg" : "border-transparent text-fg-subtle hover:text-fg",
+          "relative flex h-9 items-center gap-2 px-3 text-[13px]",
+          active ? "font-semibold text-fg" : "text-fg-subtle hover:text-fg",
         )}
       >
         <span className={active ? "text-fg-muted" : "text-fg-faint"}>{icon}</span>
@@ -362,6 +359,12 @@ export function TabButton({
             <span className="text-add">+{lines.additions.toLocaleString()}</span> <span className="text-del">−{lines.deletions.toLocaleString()}</span>
           </span>
         )}
+        {active && (
+          // A stem ending in a dot, as in the pull request icons.
+          <span aria-hidden className="absolute inset-x-3 -bottom-px h-0.5 rounded-full bg-fg-muted">
+            <span className="absolute -top-0.5 -right-1 size-1.5 rounded-full bg-fg-muted" />
+          </span>
+        )}
       </button>
     </Tooltip>
   );
@@ -369,15 +372,19 @@ export function TabButton({
 
 /** Its state. Marking a draft ready for review is with the title row's actions. */
 function StateBadge({ pull }: { pull: PullDetail }) {
-  const [icon, label, className] =
+  const [icon, label, color] =
     pull.state === "merged"
-      ? [<GitMerge size={14} />, "Merged", "bg-merged text-white"]
+      ? [<PullMerged size={14} />, "Merged", "text-merged"]
       : pull.state === "closed"
-        ? [<GitPullRequestClosed size={14} />, "Closed", "bg-del text-white"]
+        ? [<PullClosed size={14} />, "Closed", "text-del"]
         : pull.draft
-          ? [<GitPullRequestDraft size={14} />, "Draft", "bg-bg-active text-fg-muted"]
-          : [<GitPullRequest size={14} />, "Open", "bg-primary text-white"];
-  return <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium", className)}>{icon}{label}</span>;
+          ? [<PullDraft size={14} />, "Draft", "text-fg-subtle"]
+          : [<PullOpen size={14} />, "Open", "text-add"];
+  return (
+    <StatePill icon={icon} color={color}>
+      {label}
+    </StatePill>
+  );
 }
 
 /** Who opened it, into which branch when it isn't the repository's default one, how big it is, its stack and labels. Its title and state are in the header. */

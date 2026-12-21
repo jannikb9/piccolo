@@ -3,14 +3,9 @@ import {
   CircleCheck,
   CircleDot,
   CircleSlash,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
   Maximize2,
-  type LucideIcon,
 } from "lucide-react";
-import { Children, cloneElement, isValidElement, useMemo, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from "react";
+import { Children, cloneElement, isValidElement, useMemo, useRef, useState, type ComponentType, type MouseEvent, type ReactElement, type ReactNode } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 import rehypeParse from "rehype-parse";
 import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
@@ -23,6 +18,7 @@ import type { Reference } from "../types";
 import { ChecksIcon } from "./Sidebar";
 import { mediaOfLink, useMedia } from "./MediaViewer";
 import { Tooltip } from "./ui";
+import { PullClosed, PullDraft, PullMerged, PullOpen } from "../../components/PullIcons";
 
 /**
  * GitHub's HTML, minus anything that could run or restyle the app, plus what GitHub's own
@@ -68,11 +64,11 @@ const REFERENCE_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(pull|issues)
 /** Text GitHub writes for a reference ("#12", "owner/repo#12"), as opposed to words someone chose. */
 const REFERENCE_TEXT = /^(?:[\w.-]+\/[\w.-]+)?#\d+$/;
 
-const STATES: Record<Reference["state"], { icon: LucideIcon; color: string; label: string }> = {
-  open: { icon: GitPullRequest, color: "text-add", label: "Open" },
-  draft: { icon: GitPullRequestDraft, color: "text-fg-subtle", label: "Draft" },
-  merged: { icon: GitMerge, color: "text-merged", label: "Merged" },
-  closed: { icon: GitPullRequestClosed, color: "text-del", label: "Closed" },
+const STATES: Record<Reference["state"], { icon: ComponentType<{ size?: number; className?: string }>; color: string; label: string }> = {
+  open: { icon: PullOpen, color: "text-add", label: "Open" },
+  draft: { icon: PullDraft, color: "text-fg-subtle", label: "Draft" },
+  merged: { icon: PullMerged, color: "text-merged", label: "Merged" },
+  closed: { icon: PullClosed, color: "text-del", label: "Closed" },
   completed: { icon: CircleCheck, color: "text-merged", label: "Closed as completed" },
   not_planned: { icon: CircleSlash, color: "text-fg-subtle", label: "Closed as not planned" },
 };

@@ -1,5 +1,4 @@
 import { QueryClientProvider, useQueries } from "@tanstack/react-query";
-import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { api } from "../lib/api";
@@ -12,6 +11,7 @@ import { Section } from "../pulls/components/Section";
 import { pullKey, useStore as usePullsStore } from "../pulls/store";
 import { AgentIcon } from "./AgentIcon";
 import { Tooltip } from "./ui";
+import { PullClosed, PullDraft, PullMerged, PullOpen } from "./PullIcons";
 
 /** How the sidebar's selection names a local pull request; GitHub's are `<owner>/<repo>#<number>`. */
 export const localKey = (id: number) => `local:${id}`;
@@ -227,7 +227,7 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
       )}
     >
       <span className="absolute top-2.5 left-2">
-        {draft ? <GitPullRequestDraft size={14} className="text-fg-subtle" aria-label="Draft pull request" /> : <LocalStateIcon state={state} />}
+        {draft ? <PullDraft size={14} className="text-fg-subtle" aria-label="Draft pull request" /> : <LocalStateIcon state={state} />}
       </span>
       <span className="line-clamp-2 pr-4 text-[13px] leading-[18px] text-fg-muted">{local.title}</span>
       <span className="flex items-center gap-1.5 text-[11.5px] text-fg-faint">
@@ -254,7 +254,7 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
 
 /** A local pull request's state: open in the accent color, so it reads apart from GitHub's green. */
 export function LocalStateIcon({ state, size = 14 }: { state: WorktreeState; size?: number }) {
-  if (state === "merged") return <GitMerge size={size} className="text-merged" aria-label="Merged" />;
-  if (state === "closed") return <GitPullRequestClosed size={size} className="text-del" aria-label="Closed" />;
-  return <GitPullRequest size={size} className="text-accent" aria-label="Open local pull request" />;
+  if (state === "merged") return <PullMerged size={size} className="text-merged" aria-label="Merged" />;
+  if (state === "closed") return <PullClosed size={size} className="text-del" aria-label="Closed" />;
+  return <PullOpen size={size} className="text-accent" aria-label="Open local pull request" />;
 }

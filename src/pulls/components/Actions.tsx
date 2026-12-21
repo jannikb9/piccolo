@@ -1,6 +1,6 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, RefreshCcw, RotateCcw, Send, TriangleAlert, type LucideIcon } from "lucide-react";
-import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Check, ChevronDown, CircleAlert, Ellipsis, LoaderCircle, RefreshCcw, RotateCcw, TriangleAlert } from "lucide-react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { mergeMessage, type MergeMessage } from "../lib/mergeMessage";
 import { useMerge, usePullAction, usePullCommits, type PullAction } from "../lib/queries";
 import { mergeability } from "../lib/stacks";
@@ -9,6 +9,7 @@ import { useShortcut } from "../lib/shortcuts";
 import { cn, plural } from "../lib/utils";
 import type { MergeMethod, PullDetail, StackLayer } from "../types";
 import { Tooltip } from "./ui";
+import { PullClosed, PullDraft, PullMerged, ReadyForReview } from "../../components/PullIcons";
 
 const MERGE: Record<MergeMethod, { label: string; bypass: string; detail: (pull: PullDetail) => string }> = {
   MERGE: {
@@ -119,7 +120,7 @@ export function Actions({ pull, unmerged }: { pull: PullDetail; unmerged: string
       {canReady && (
         <Tooltip label="Mark it ready for review · R">
           <HeaderButton disabled={busy} aria-busy={running === "markReady"} onClick={() => run("markReady")}>
-            <ActionIcon icon={Send} loading={running === "markReady"} />
+            <ActionIcon icon={ReadyForReview} loading={running === "markReady"} size={15} />
             Ready for review
           </HeaderButton>
         </Tooltip>
@@ -149,7 +150,7 @@ export function Actions({ pull, unmerged }: { pull: PullDetail; unmerged: string
 }
 
 /** A button's icon, or a spinner in its place while what it does is under way, so the button keeps its size. */
-function ActionIcon({ icon: Icon, loading, size = 13 }: { icon: LucideIcon; loading: boolean; size?: number }) {
+function ActionIcon({ icon: Icon, loading, size = 13 }: { icon: ComponentType<{ size?: number }>; loading: boolean; size?: number }) {
   return loading ? <LoaderCircle size={size} className="animate-spin" /> : <Icon size={size} />;
 }
 
@@ -158,7 +159,7 @@ function HeaderButton({ children, className, ...props }: { children: ReactNode; 
     <button
       type="button"
       className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-[12.5px] font-medium text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50 aria-busy:opacity-100",
+        "inline-flex h-7 items-center gap-1.5 rounded-lg bg-bg-active px-2.5 text-[12.5px] font-medium text-fg hover:bg-border disabled:opacity-50 aria-busy:opacity-100",
         className,
       )}
       {...props}
@@ -206,7 +207,7 @@ function MergeButton({
   const hover = blocked ? "hover:bg-bg-hover" : bypass ? "hover:bg-bad-soft" : "hover:bg-primary-hover";
   const detail = mergeDetail(pull, method, below);
   return (
-    <span className={cn("inline-flex h-7 shrink-0 items-stretch overflow-hidden rounded-md", colors)}>
+    <span className={cn("inline-flex h-7 shrink-0 items-stretch overflow-hidden rounded-lg", colors)}>
       <Tooltip
         label={
           blocked
@@ -228,7 +229,7 @@ function MergeButton({
             blocked ? "cursor-default opacity-50" : hover,
           )}
         >
-          <ActionIcon icon={GitMerge} loading={loading} />
+          <ActionIcon icon={PullMerged} loading={loading} />
           {verb}
         </button>
       </Tooltip>
@@ -396,9 +397,9 @@ function MergeDialog({
             onConfirm(message);
             close();
           }}
-          className={cn("inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[12.5px] font-medium disabled:opacity-50", mergeColors(bypass))}
+          className={cn("inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-[12.5px] font-medium disabled:opacity-50", mergeColors(bypass))}
         >
-          <GitMerge size={13} />
+          <PullMerged size={13} />
           {unmerged ? `${verb} anyway` : verb}
         </button>
       </footer>
@@ -515,12 +516,12 @@ export function MoreMenu({ pull }: { pull: PullDetail }) {
       <Popover.Portal>
         <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-lg border border-border bg-bg-raised p-1 shadow-xl shadow-black/30">
           {!pull.draft && (
-            <MenuItem title="Convert to draft" detail="Not ready for review yet." icon={<GitPullRequestDraft size={14} />} disabled={busy} onClick={() => run("convertToDraft")} />
+            <MenuItem title="Convert to draft" detail="Not ready for review yet." icon={<PullDraft size={14} />} disabled={busy} onClick={() => run("convertToDraft")} />
           )}
           <MenuItem
             title={confirmClose ? "Click again to close it" : "Close pull request"}
             detail={confirmClose ? `Closes #${pull.number} without merging. It can be reopened.` : "Without merging."}
-            icon={<GitPullRequestClosed size={14} />}
+            icon={<PullClosed size={14} />}
             danger
             disabled={busy}
             onClick={() => (confirmClose ? run("close") : setConfirmClose(true))}

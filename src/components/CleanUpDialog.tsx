@@ -1,12 +1,13 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CircleCheck, FolderGit2, GitBranch, GitPullRequest, LoaderCircle, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, CircleCheck, FolderGit2, GitBranch, LoaderCircle, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, confirmAction, isTauri, onCleanUpWorktrees } from "../lib/api";
 import { keys, useAddRepo, useDeleteWorktree, useSwitchToDefault, useWorktreeBusy, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
 import { cn } from "../lib/utils";
 import { LocalStateIcon } from "./LocalPulls";
 import { Button, IconButton, Tooltip } from "./ui";
+import { PullOpen } from "./PullIcons";
 
 /**
  * Every worktree of the repositories Piccolo knows, with where its pull request stands, to delete
@@ -305,7 +306,7 @@ function Row({
         ) : state === "none" ? (
           <GitBranch className="size-3.5 text-fg-faint" aria-label="No pull request" />
         ) : github && state === "open" ? (
-          <GitPullRequest className="size-3.5 text-add" aria-label="Open on GitHub" />
+          <PullOpen className="size-3.5 text-add" aria-label="Open on GitHub" />
         ) : (
           <LocalStateIcon state={state} />
         )}

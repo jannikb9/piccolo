@@ -1,9 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { GitPullRequest, LoaderCircle } from "lucide-react";
+import { LoaderCircle } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, confirmAction, onPullLinks, pickRepoFolder, showError } from "../lib/api";
 import { keys } from "../lib/queries";
 import { useStore as usePullsStore } from "../pulls/store";
+import { PullOpen } from "./PullIcons";
 
 /** Pull requests asked for in the app (Check out on Files changed), waiting for `PullLinks` to open them. */
 const requested: string[] = [];
@@ -80,7 +81,7 @@ export function PullLinks() {
       role="status"
       className="fixed bottom-15 left-1/2 z-50 flex h-8 -translate-x-1/2 items-center gap-2 rounded-full border border-border bg-bg-raised px-3 text-[12.5px] text-fg shadow-lg shadow-black/30"
     >
-      <GitPullRequest className="size-3.5 text-fg-muted" />
+      <PullOpen className="size-3.5 text-fg-muted" />
       Opening {opening}
       <LoaderCircle className="size-3.5 animate-spin text-fg-subtle" />
     </div>

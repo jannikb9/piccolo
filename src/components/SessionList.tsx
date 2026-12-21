@@ -190,9 +190,11 @@ const menuItem =
   "flex h-8 cursor-default items-center gap-2 rounded px-2 outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-bg-hover data-[highlighted]:text-fg";
 const menuLabel = "px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-fg-faint";
 
-const buttonShape = "h-7 shrink-0 rounded-md text-[12px] font-medium text-fg";
-const buttonOutline = "border border-border bg-bg-raised";
-const buttonPart = "flex items-center gap-1.5 px-2 outline-none hover:bg-bg-hover";
+const buttonShape = "h-7 shrink-0 rounded-lg text-[12px] font-medium text-fg";
+const buttonFill = "bg-bg-active";
+const buttonPart = "flex items-center gap-1.5 px-2 outline-none";
+const ghostHover = "hover:bg-bg-hover data-[state=open]:bg-bg-hover";
+const fillHover = "hover:bg-border data-[state=open]:bg-border";
 
 /**
  * A toolbar button that does its likeliest thing on a click, with a chevron for the menu of the
@@ -217,10 +219,11 @@ export function SplitButton({
   menuLabel: string;
   /** The menu's items; no chevron without them. */
   menu: ReactNode | null;
-  /** Without its outline, for a row whose own line the outline would run along. */
+  /** Without its fill, for the quieter row of tabs. */
   ghost?: boolean;
 }) {
-  const buttonFrame = cn(buttonShape, !ghost && buttonOutline);
+  const buttonFrame = cn(buttonShape, !ghost && buttonFill);
+  const hover = ghost ? ghostHover : fillHover;
   const chevron = <ChevronDown className="size-3 text-fg-subtle" />;
   const content = (
     <DropdownMenuPrimitive.Portal>
@@ -242,7 +245,7 @@ export function SplitButton({
           type="button"
           aria-disabled={disabled}
           onClick={disabled ? undefined : (onClick ?? undefined)}
-          className={cn(buttonFrame, buttonPart, "aria-disabled:opacity-50", ghost ? "aria-disabled:hover:bg-transparent" : "aria-disabled:hover:bg-bg-raised")}
+          className={cn(buttonFrame, buttonPart, disabled ? "opacity-50" : hover)}
         >
           {children}
           {!onClick && menu && chevron}
@@ -255,7 +258,7 @@ export function SplitButton({
     return (
       <DropdownMenuPrimitive.Root modal={false}>
         <Tooltip label={tooltip}>
-          <DropdownMenuPrimitive.Trigger className={cn(buttonFrame, buttonPart, "data-[state=open]:bg-bg-hover")}>
+          <DropdownMenuPrimitive.Trigger className={cn(buttonFrame, buttonPart, hover)}>
             {children}
             {chevron}
           </DropdownMenuPrimitive.Trigger>
@@ -268,7 +271,7 @@ export function SplitButton({
   return (
     <div className={cn(buttonFrame, "flex items-stretch")}>
       <Tooltip label={tooltip}>
-        <button type="button" onClick={onClick} className={cn(buttonPart, "rounded-l-md", ghost && "pr-1")}>
+        <button type="button" onClick={onClick} className={cn(buttonPart, hover, "rounded-l-lg", ghost && "pr-1")}>
           {children}
         </button>
       </Tooltip>
@@ -276,7 +279,8 @@ export function SplitButton({
         <DropdownMenuPrimitive.Trigger
           aria-label={chevronLabel}
           className={cn(
-            "grid place-items-center rounded-r-md text-fg-subtle outline-none hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-hover",
+            "grid place-items-center rounded-r-lg text-fg-subtle outline-none hover:text-fg",
+            hover,
             ghost ? "w-5" : "w-6 border-l border-border",
           )}
         >

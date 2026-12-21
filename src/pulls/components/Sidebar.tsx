@@ -4,10 +4,6 @@ import {
   CircleDot,
   CircleX,
   EyeOff,
-  GitMerge,
-  GitPullRequest,
-  GitPullRequestClosed,
-  GitPullRequestDraft,
   Layers,
   LoaderCircle,
   MessageSquare,
@@ -32,6 +28,7 @@ import type { PullLists, PullSummary, Reason } from "../types";
 import { AddPull } from "./AddPull";
 import { Section } from "./Section";
 import { Avatar, Skeleton, Tooltip } from "./ui";
+import { PullClosed, PullDraft, PullMerged, PullOpen } from "../../components/PullIcons";
 
 /** The pull request list's buttons, for the sidebar's header: add one by hand, and read them again. */
 export function PullsHeaderButtons() {
@@ -404,10 +401,10 @@ export function StackBadge({ place }: { place: NonNullable<PullSummary["stack"]>
 
 /** Open, draft, merged or closed, in GitHub's colors. */
 export function PullStateIcon({ pull, size = 14 }: { pull: Pick<PullSummary, "draft" | "state">; size?: number }) {
-  if (pull.state === "merged") return <GitMerge size={size} className="text-merged" />;
-  if (pull.state === "closed") return <GitPullRequestClosed size={size} className="text-del" />;
-  if (pull.draft) return <GitPullRequestDraft size={size} className="text-fg-faint" />;
-  return <GitPullRequest size={size} className="text-add" />;
+  if (pull.state === "merged") return <PullMerged size={size} className="text-merged" />;
+  if (pull.state === "closed") return <PullClosed size={size} className="text-del" />;
+  if (pull.draft) return <PullDraft size={size} className="text-fg-faint" />;
+  return <PullOpen size={size} className="text-add" />;
 }
 
 function ReviewIcon({ pull }: { pull: PullSummary }) {
