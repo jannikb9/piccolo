@@ -4,16 +4,15 @@ import { useMemo, useState } from "react";
 import { useRepoLabels, useToggleLabel } from "../lib/queries";
 import { cn } from "../lib/utils";
 import type { Label, PullDetail, RepoLabel } from "../types";
-import { LinearLinks } from "./Linear";
 import { LabelChip, Tooltip } from "./ui";
 
-/** Its labels, with a picker; then its Linear issues, if it has several. */
+/** Its labels, with a picker, to sit in a row with other things. */
 export function Labels({ pull }: { pull: PullDetail }) {
   const toggle = useToggleLabel(pull);
   const { error } = toggle;
   return (
-    <div className="space-y-1.5">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <>
+      <span className="flex flex-wrap items-center gap-1.5">
         {pull.labels.map((l) => (
           <span key={l.name} className="group/label relative inline-flex">
             <LabelChip {...l} />
@@ -33,10 +32,9 @@ export function Labels({ pull }: { pull: PullDetail }) {
         ))}
         <LabelPicker pull={pull} onToggle={(label, add) => toggle.mutate({ label, add })} />
         {pull.canEdit && <QuickLabel pull={pull} onAdd={(label) => toggle.mutate({ label, add: true })} />}
-      </div>
-      <LinearLinks pull={pull} />
-      {error && <p className="selectable text-[12px] text-del">Couldn't change it on GitHub: {error.message ?? String(error)}</p>}
-    </div>
+      </span>
+      {error && <span className="selectable basis-full text-[12px] text-del">Couldn't change it on GitHub: {error.message ?? String(error)}</span>}
+    </>
   );
 }
 

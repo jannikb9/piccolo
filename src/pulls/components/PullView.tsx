@@ -28,7 +28,7 @@ import { Failures } from "./Failures";
 import { Bots, People, splitConversation } from "./Conversation";
 import { ConversationProvider } from "./Reply";
 import { Actions } from "./Actions";
-import { LinearButton } from "./Linear";
+import { LinearButton, LinearLinks } from "./Linear";
 import { Labels } from "./Metadata";
 import { Html } from "./Html";
 import { Markdown } from "../../components/Markdown";
@@ -411,8 +411,9 @@ function Title({ pull }: { pull: PullDetail }) {
             </button>
           </Tooltip>
         )}
+        <Labels pull={pull} />
       </div>
-      <Labels pull={pull} />
+      <LinearLinks pull={pull} />
     </div>
   );
 }
