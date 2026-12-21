@@ -8,6 +8,7 @@ import {
   api,
   confirmAction,
   onCommentsChanged,
+  onFilesChanged,
   onRepoChanged,
   onSessionsChanged,
   onWindowFocusChanged,
@@ -28,7 +29,8 @@ export const queryClient = new QueryClient({
 export const keys = {
   repos: ["repos"] as const,
   localPulls: ["localPulls"] as const,
-  merged: (path: string, base: string | null) => ["merged", path, base] as const,
+  /** Whether it's merged can only change when the worktree's commit or the base's does. */
+  merged: (path: string, base: string | null, head: string, baseHead: string | null) => ["merged", path, base, head, baseHead] as const,
   pulls: (repoId: string, branches: string[]) => ["pulls", repoId, branches] as const,
   commits: (path: string, base: string | null) => ["commits", path, base] as const,
   files: (path: string, base: string | null, scope: DiffScope, options: DiffOptions) =>
@@ -74,19 +76,23 @@ export function usePullWorktree(slug: string, number: number, headRef: string) {
   return { repo, worktree, loading: repos.isPending || path.isPending };
 }
 
-function mergedQuery(worktree: Worktree | undefined, base: string | null) {
+function mergedQuery(repo: Repo | undefined, worktree: Worktree | undefined, base: string | null) {
+  // The base's commit is known for the default branch; another base (a stacked pull request's) is
+  // asked about again when the worktree's commit changes, and its pull request says when it's merged.
+  const baseHead = base && base === repo?.defaultBranch ? (repo.defaultBranchHead ?? null) : null;
   return {
-    queryKey: keys.merged(worktree?.path ?? "", base),
+    queryKey: keys.merged(worktree?.path ?? "", base, worktree?.head ?? "", baseHead),
     queryFn: () => api.worktreeMerged(worktree!.path, base),
     enabled: !!worktree,
+    staleTime: Infinity,
     // Keeps the last answer while the base changes (when a pull request's base arrives).
     placeholderData: sameWorktree(worktree?.path),
   };
 }
 
 /** Whether the worktree's commits are in `base`, so it can go. */
-export function useWorktreeMerged(worktree: Worktree | undefined, base: string | null) {
-  return !!useQuery(mergedQuery(worktree, base)).data;
+export function useWorktreeMerged(repo: Repo | undefined, worktree: Worktree | undefined, base: string | null) {
+  return !!useQuery(mergedQuery(repo, worktree, base)).data;
 }
 
 const pullsCacheKey = (repoId: string) => `pulls:${repoId}`;
@@ -152,7 +158,7 @@ export function useBranchState(repo: Repo | undefined, worktree: Worktree | unde
   const pull = worktree && found && pullApplies(found, worktree) ? found : undefined;
   const base = pull?.base ?? repo?.defaultBranch ?? null;
   // Merged as far as git can tell, or its pull request was merged (a squash merge git can't see).
-  const merged = useWorktreeMerged(worktree, base) || pull?.state === "merged";
+  const merged = useWorktreeMerged(repo, worktree, base) || pull?.state === "merged";
   return { pull, base, merged };
 }
 
@@ -194,7 +200,7 @@ export type WorktreeEntry = {
  * pull requests have their own. A repository first seen with a local pull request (an agent ran
  * `piccolo pr create` in it) is read again, so its worktrees show.
  */
-export function useWorktreeOverview(): { loading: boolean; entries: WorktreeEntry[] } {
+export function useWorktreeOverview(): { loading: boolean; entries: WorktreeEntry[]; repos: Repo[] } {
   const repos = useQuery({ queryKey: keys.repos, queryFn: api.listRepos }, queryClient);
   const locals = useLocalPulls();
   const list = repos.data ?? NO_REPOS;
@@ -212,7 +218,7 @@ export function useWorktreeOverview(): { loading: boolean; entries: WorktreeEntr
       return { repo, worktree, github, base: github?.base ?? repo.defaultBranch ?? null };
     }),
   );
-  const merged = useQueries({ queries: worktrees.map(({ worktree, base }) => mergedQuery(worktree, base)) }, queryClient);
+  const merged = useQueries({ queries: worktrees.map(({ repo, worktree, base }) => mergedQuery(repo, worktree, base)) }, queryClient);
 
   const unknownRepo = locals.data?.some((l) => !list.some((r) => r.id === l.repo));
   useEffect(() => {
@@ -233,7 +239,7 @@ export function useWorktreeOverview(): { loading: boolean; entries: WorktreeEntr
           : "none";
     return { repo, worktree, local, github, base, merged: isMerged, state };
   });
-  return { loading: repos.isPending || locals.isPending, entries };
+  return { loading: repos.isPending || locals.isPending, entries, repos: list };
 }
 
 const NO_REPOS: Repo[] = [];
@@ -373,8 +379,8 @@ function useAllSessions() {
 }
 
 /** Agent sessions working on the worktree: running in it, or having run `piccolo` on it. */
-export function useSessions(worktree: Worktree): AgentSession[] {
-  return useAllSessions().data?.[worktree.path] ?? NO_SESSIONS;
+export function useSessions(worktree: Worktree | undefined): AgentSession[] {
+  return useAllSessions().data?.[worktree?.path ?? ""] ?? NO_SESSIONS;
 }
 
 /** Asks any agent for work and copies the prompt, to paste into one. */
@@ -639,13 +645,18 @@ export function useLiveGitData() {
     // The webview stays "visible" while another app is in front, so tell TanStack Query about
     // native window focus explicitly.
     const offFocus = onWindowFocusChanged((focused) => focusManager.setFocused(focused));
+    // Whether a worktree is merged follows from the commits in `repos` (see `mergedQuery`).
     const offRepo = onRepoChanged(() => {
       client.invalidateQueries({ queryKey: keys.repos });
-      client.invalidateQueries({ queryKey: ["merged"] });
       client.invalidateQueries({ queryKey: ["commits"] });
       client.invalidateQueries({ queryKey: ["files"] });
       client.invalidateQueries({ queryKey: ["patch"] });
       client.invalidateQueries({ queryKey: ["threads"] });
+    });
+    // Only the worktree's status (which `repos` holds) and its diff.
+    const offFiles = onFilesChanged((path) => {
+      client.invalidateQueries({ queryKey: keys.repos });
+      for (const kind of ["files", "patch", "threads"]) client.invalidateQueries({ queryKey: [kind, path] });
     });
     // A `piccolo` command run by a session also records that it works on the worktree.
     // So does `piccolo pr create`.
@@ -658,6 +669,7 @@ export function useLiveGitData() {
     return () => {
       offFocus();
       offRepo();
+      offFiles();
       offComments();
       offSessions();
     };

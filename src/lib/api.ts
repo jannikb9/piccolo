@@ -271,10 +271,17 @@ export async function showError(title: string, text: string): Promise<void> {
   await message(text, { title, kind: "error" });
 }
 
-/** Fires when worktrees are added/removed, a worktree switches branch or gets a commit, or its files change. */
+/** Fires when worktrees are added/removed, a worktree switches branch, or a branch gets a commit. */
 export function onRepoChanged(callback: (repoId: string) => void): () => void {
   if (!isTauri) return () => {};
   const unlisten = listen<string>("repo-changed", (e) => callback(e.payload));
+  return () => void unlisten.then((fn) => fn());
+}
+
+/** Fires when a worktree's files change, with its path; nothing else about it changed. */
+export function onFilesChanged(callback: (worktreePath: string) => void): () => void {
+  if (!isTauri) return () => {};
+  const unlisten = listen<string>("files-changed", (e) => callback(e.payload));
   return () => void unlisten.then((fn) => fn());
 }
 

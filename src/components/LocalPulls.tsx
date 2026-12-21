@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 import { api } from "../lib/api";
 import { motionRow, successors } from "../lib/listMotion";
-import { queryClient, useSessions, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry, type WorktreeState } from "../lib/queries";
+import { queryClient, useLocalPulls, useSessions, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry, type WorktreeState } from "../lib/queries";
+import type { LocalPull, Repo, Worktree } from "../types";
 import { listOpenedPull, usePullLists } from "../pulls/lib/queries";
 import { cn, timeAgo } from "../lib/utils";
 import { Section } from "../pulls/components/Section";
@@ -18,8 +19,16 @@ export const localKey = (id: number) => `local:${id}`;
 /** The local pull request a selection names, if it names one. */
 export const localIdOf = (key: string | null) => (key?.startsWith("local:") ? Number(key.slice(6)) : null);
 
-/** A local pull request listed in the sidebar: one open for a branch that a worktree has checked out. */
-export type LocalItem = WorktreeEntry & { local: NonNullable<WorktreeEntry["local"]> };
+/**
+ * A local pull request listed in the sidebar, with the worktree that has its branch checked out:
+ * none while no worktree has it, or while git can't read the repository.
+ */
+export type LocalItem = Omit<WorktreeEntry, "worktree" | "local"> & { worktree: Worktree | undefined; local: LocalPull };
+
+const NO_LOCALS: LocalPull[] = [];
+
+/** A repository of a local pull request that isn't among those read (yet). */
+const unreadRepo = (path: string): Repo => ({ id: path, name: path.split("/").pop() ?? path, path, defaultBranch: null, worktrees: [], error: null });
 
 /** How long a local pull request moving to GitHub stays listed while the GitHub one is read. */
 const MOVE_MS = 20_000;
@@ -109,18 +118,24 @@ function useGithubTargets(entries: WorktreeEntry[]) {
 }
 
 /**
- * The local pull requests the sidebar lists, newest first, matching `filter`: open ones whose
- * branch is checked out in a worktree. Once the branch's pull request on GitHub is listed among
- * the GitHub ones, the local one isn't (and is closed, `useAdoptGithubPulls`); one moving there
- * stays until then.
+ * The local pull requests the sidebar lists, newest first, matching `filter`: the open ones, as
+ * the database has them, each with its worktree when one has its branch checked out. Once the
+ * branch's pull request on GitHub is listed among the GitHub ones, the local one isn't (and is
+ * closed, `useAdoptGithubPulls`); one moving there stays until then.
  */
 export function useLocalItems(filter = "") {
-  const { loading, entries } = useWorktreeOverview();
+  const { loading, entries, repos } = useWorktreeOverview();
+  const locals = useLocalPulls().data ?? NO_LOCALS;
   const { targets, merged, listed, moves } = useGithubTargets(entries);
   const items = useMemo(() => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-    return entries
-      .filter((e): e is LocalItem => !!e.local)
+    return locals
+      .map((local): LocalItem => {
+        const entry = entries.find((e) => e.local?.id === local.id);
+        if (entry) return { ...entry, local };
+        const repo = repos.find((r) => r.id === local.repo) ?? unreadRepo(local.repo);
+        return { repo, worktree: undefined, local, github: undefined, base: null, merged: false, state: local.closed ? "closed" : "open" };
+      })
       .filter((e) => {
         const target = targets.get(e.local.id);
         return !(target && listed.has(target)) && (!e.local.closed || e.local.id in moves);
@@ -132,7 +147,7 @@ export function useLocalItems(filter = "") {
       // One moving to GitHub is closed already, but not as far as anyone can tell.
       .map((e) => (e.local.closed && e.state === "closed" ? { ...e, state: "open" as const } : e))
       .sort((a, b) => b.local.createdAt - a.local.createdAt);
-  }, [entries, filter, targets, listed, moves]);
+  }, [locals, entries, repos, filter, targets, listed, moves]);
   return { loading, items, entries, targets, merged, listed };
 }
 
@@ -223,7 +238,7 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
         <span>·</span>
         <span className="shrink-0">{timeAgo(local.createdAt)}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          {worktree.dirty && (
+          {worktree?.dirty && (
             <Tooltip label="Uncommitted changes">
               <span className="size-1.5 rounded-full bg-mod" />
             </Tooltip>

@@ -68,12 +68,13 @@ fn find(repo: &Path, branches: &[String]) -> Result<HashMap<String, PullRequest>
     let fields: Vec<String> = branches.iter().enumerate().map(|(i, branch)| format!("b{i}={branch}")).collect();
     args.extend(fields.iter().flat_map(|field| ["-f", field.as_str()]));
     let Some(out) = gh(repo, &args)? else { return Ok(HashMap::new()) };
-    let default = git::default_branch(repo);
+    let default = git::known_default_branch(repo);
+    // A branch only in another worktree's checkout is still in the shared refs.
+    let tips = git::branches(repo, None)?.tips;
     let mut pulls = HashMap::new();
     for (branch, nodes) in parse(&out, branches)? {
-        // A branch only in another worktree's checkout is still in the shared refs.
-        let Ok(tip) = git::git(repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}^{{commit}}")]) else { continue };
-        let tip = tip.trim();
+        let Some(tip) = tips.get(&branch) else { continue };
+        let tip = tip.as_str();
         let has_tip = |head: &str| head == tip || git::git(repo, &["merge-base", "--is-ancestor", tip, head]).is_ok();
         if let Some(node) = pick(nodes, has_tip) {
             let base = base_ref(repo, &node.base_ref_name, default.as_deref());
@@ -148,7 +149,7 @@ impl Store {
         let repo = Path::new(&target.repo);
         let kept = target.branch.as_deref().and_then(|b| self.kept_base(&target.repo, b).ok().flatten());
         let exists = |r: &str| git::git(repo, &["rev-parse", "--verify", "--quiet", &format!("{r}^{{commit}}")]).is_ok();
-        kept.filter(|base| exists(base)).or_else(|| git::default_branch(repo))
+        kept.filter(|base| exists(base)).or_else(|| git::known_default_branch(repo))
     }
 }
 

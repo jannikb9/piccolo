@@ -9,11 +9,40 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::UNIX_EPOCH;
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// How many of [`git`]'s commands run at once. Reading every worktree of every repository starts
+/// many at a time, each with its pipes and the files it reads: without a cap they could use up
+/// the app's open files, and commands then fail to start.
+const MAX_RUNNING: usize = 8;
+
+static RUNNING: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+/// Waits for one of the [`MAX_RUNNING`] places, and gives it back when dropped.
+struct Place;
+
+impl Place {
+    fn take() -> Self {
+        let (count, freed) = &RUNNING;
+        let mut running = freed.wait_while(count.lock().unwrap(), |n| *n >= MAX_RUNNING).unwrap();
+        *running += 1;
+        Place
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let (count, freed) = &RUNNING;
+        *count.lock().unwrap() -= 1;
+        freed.notify_one();
+    }
+}
+
 pub fn git(cwd: &Path, args: &[&str]) -> Result<String> {
+    let _place = Place::take();
     let out = Command::new("git")
         .current_dir(cwd)
         .args(["-c", "core.quotePath=false"])
@@ -102,6 +131,48 @@ pub fn push(wt: &Path) -> Result<()> {
 /// branch isn't on the remote (never pushed, or deleted there) or HEAD is detached.
 pub fn unpushed(wt: &Path) -> Option<u32> {
     git(wt, &["rev-list", "--count", "@{push}..HEAD"]).ok()?.trim().parse().ok()
+}
+
+/// What a repository's branches are at, from one `git for-each-ref`.
+#[derive(Debug, Default)]
+pub struct Branches {
+    /// Each local branch's commit, by short name.
+    pub tips: HashMap<String, String>,
+    /// Each local branch's commits that its push destination doesn't have, as [`unpushed`] counts
+    /// them: `None` while the branch isn't on the remote.
+    pub unpushed: HashMap<String, Option<u32>>,
+    /// The commit of `base`, the ref asked for besides the branches.
+    pub base_head: Option<String>,
+}
+
+/// The repository's local branches, and the commit of `base` (a branch name such as `main` or
+/// `origin/main`).
+pub fn branches(repo: &Path, base: Option<&str>) -> Result<Branches> {
+    let base_ref = base.map(|b| match b.strip_prefix("origin/") {
+        Some(_) => format!("refs/remotes/{b}"),
+        None => format!("refs/heads/{b}"),
+    });
+    let mut args = vec!["for-each-ref", "--format=%(refname)%00%(objectname)%00%(push)%00%(push:track,nobracket)", "refs/heads/"];
+    args.extend(base_ref.as_deref());
+    Ok(parse_branches(&git(repo, &args)?, base_ref.as_deref()))
+}
+
+fn parse_branches(out: &str, base_ref: Option<&str>) -> Branches {
+    let mut branches = Branches::default();
+    for line in out.lines() {
+        let [name, sha, push, track] = line.splitn(4, '\0').collect::<Vec<_>>()[..] else { continue };
+        if Some(name) == base_ref {
+            branches.base_head = Some(sha.to_string());
+        }
+        let Some(short) = name.strip_prefix("refs/heads/") else { continue };
+        branches.tips.insert(short.to_string(), sha.to_string());
+        // No push destination, or it's gone from the remote: `@{push}` doesn't resolve.
+        let ahead = (!push.is_empty() && !track.contains("gone")).then(|| {
+            track.split(", ").find_map(|part| part.strip_prefix("ahead ")?.parse().ok()).unwrap_or(0)
+        });
+        branches.unpushed.insert(short.to_string(), ahead);
+    }
+    branches
 }
 
 /// Where `branch` is pushed to, as git would pick it, else `origin` or the only remote.
@@ -224,6 +295,20 @@ fn git_add_worktree(repo: &Path, branch: &str, remote_ref: &str) -> Result<()> {
 /// The branch reviews are compared against: the remote's default branch if known, else
 /// `main`/`master`. Prefers `origin/<name>` since local branches go stale unless pulled, which
 /// would show teammates' merged commits as part of the review; falls back to the local branch.
+/// [`default_branch`], worked out once per repository while the app runs: it's asked on every
+/// reading of the repositories and every lookup of their pull requests, and almost never changes.
+/// Not kept while there's none (a repository not fetched yet).
+pub fn known_default_branch(repo: &Path) -> Option<String> {
+    static KNOWN: OnceLock<Mutex<HashMap<PathBuf, String>>> = OnceLock::new();
+    let known = KNOWN.get_or_init(Default::default);
+    if let Some(branch) = known.lock().unwrap().get(repo) {
+        return Some(branch.clone());
+    }
+    let branch = default_branch(repo)?;
+    known.lock().unwrap().insert(repo.to_path_buf(), branch.clone());
+    Some(branch)
+}
+
 pub fn default_branch(repo: &Path) -> Option<String> {
     let remote_head = git(repo, &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"])
         .ok()
@@ -255,13 +340,22 @@ pub struct WorktreeStatus {
 }
 
 pub fn worktree_status(wt: &Path) -> Result<WorktreeStatus> {
-    let out = git(wt, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?;
-    let paths = parse_status_paths(&out);
+    Ok(status_of(wt, &changed_paths(wt)?))
+}
+
+/// The worktree's files with uncommitted changes, untracked ones included: the slow part of its
+/// status, which [`status_of`] completes without running git.
+pub fn changed_paths(wt: &Path) -> Result<Vec<String>> {
+    Ok(parse_status_paths(&git(wt, &["status", "--porcelain=v1", "-z", "--untracked-files=all"])?))
+}
+
+/// The worktree's status, given its [`changed_paths`].
+pub fn status_of(wt: &Path, paths: &[String]) -> WorktreeStatus {
     let mut updated_at = git_activity_time(wt);
-    for path in &paths {
+    for path in paths {
         updated_at = updated_at.max(mtime_ms(&wt.join(path)));
     }
-    Ok(WorktreeStatus { dirty: !paths.is_empty(), updated_at })
+    WorktreeStatus { dirty: !paths.is_empty(), updated_at }
 }
 
 fn parse_status_paths(out: &str) -> Vec<String> {
@@ -970,6 +1064,20 @@ mod tests {
     }
 
     #[test]
+    fn parses_branches() {
+        let out = "refs/heads/main\0aaa\0refs/remotes/origin/main\0\n\
+                   refs/heads/feat\0bbb\0refs/remotes/origin/feat\0ahead 2, behind 1\n\
+                   refs/heads/local\0ccc\0\0\n\
+                   refs/heads/merged\0ddd\0refs/remotes/origin/merged\0gone\n\
+                   refs/remotes/origin/main\0eee\0\0\n";
+        let b = parse_branches(out, Some("refs/remotes/origin/main"));
+        assert_eq!(b.base_head.as_deref(), Some("eee"));
+        assert_eq!(b.tips["feat"], "bbb");
+        assert_eq!((b.unpushed["main"], b.unpushed["feat"], b.unpushed["local"], b.unpushed["merged"]), (Some(0), Some(2), None, None));
+        assert!(!b.tips.contains_key("origin/main"));
+    }
+
+    #[test]
     fn parses_worktree_list() {
         let out = "worktree /repo\0HEAD aaa\0branch refs/heads/main\0\0\
                    worktree /wt/feat\0HEAD bbb\0branch refs/heads/feat/x\0\0\
@@ -1030,15 +1138,23 @@ mod tests {
         run(&repo, &["push", "-q", "origin", "main"]);
         run(&repo, &["checkout", "-q", "-b", "feat/rows", "--track", "origin/main"]);
         run(&repo, &["commit", "-q", "--allow-empty", "-m", "Make rows clickable"]);
-        assert_eq!(unpushed(&repo), None);
+        // One `for-each-ref` for all branches counts as `unpushed` does for the checked-out one.
+        let check = |expected: Option<u32>| {
+            assert_eq!(unpushed(&repo), expected);
+            let all = branches(&repo, Some("origin/main")).unwrap();
+            assert_eq!(all.unpushed.get("feat/rows").copied().flatten(), expected);
+            assert_eq!(all.tips["feat/rows"], run(&repo, &["rev-parse", "HEAD"]).trim());
+            assert_eq!(all.base_head.as_deref(), Some(run(&repo, &["rev-parse", "origin/main"]).trim()));
+        };
+        check(None);
 
         push(&repo).unwrap();
         assert_eq!(run(&repo, &["rev-parse", "--abbrev-ref", "@{upstream}"]).trim(), "origin/feat/rows");
-        assert_eq!(unpushed(&repo), Some(0));
+        check(Some(0));
         run(&repo, &["commit", "-q", "--allow-empty", "-m", "Add hover"]);
-        assert_eq!(unpushed(&repo), Some(1));
+        check(Some(1));
         push(&repo).unwrap();
-        assert_eq!(unpushed(&repo), Some(0));
+        check(Some(0));
         assert_eq!(run(&root.join("remote.git"), &["log", "-1", "--format=%s", "feat/rows"]).trim(), "Add hover");
 
         run(&repo, &["checkout", "-q", "--detach"]);

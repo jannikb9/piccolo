@@ -7,6 +7,8 @@ export type Repo = {
   path: string;
   /** Branch changes are compared against; `null` if none could be found. */
   defaultBranch: string | null;
+  /** The default branch's commit, while it's known. */
+  defaultBranchHead?: string | null;
   worktrees: Worktree[];
   /** Set when the repository can't be read, e.g. it was moved or deleted. */
   error: string | null;

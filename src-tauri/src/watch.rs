@@ -4,7 +4,7 @@
 //! database, so replies written with the `piccolo` command show up right away, and Claude Code's
 //! session registry, so sessions appear and go as they start and end.
 
-use crate::{comments, git, sessions};
+use crate::{comments, git, repos, sessions};
 use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, Debouncer};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -14,7 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
+/// A repository's git state changed (its worktrees, branches or commits); the payload is its id.
 pub const REPO_CHANGED: &str = "repo-changed";
+/// A worktree's files changed, and nothing else about it; the payload is its path.
+pub const FILES_CHANGED: &str = "files-changed";
 pub const COMMENTS_CHANGED: &str = "comments-changed";
 pub const SESSIONS_CHANGED: &str = "sessions-changed";
 
@@ -39,7 +42,9 @@ impl Watchers {
             let Ok(events) = res else { return };
             if events.iter().any(|e| is_worktree_change(&root, &e.path)) {
                 let _ = app.emit(REPO_CHANGED, &repo_id);
-                // Worktrees may have come or gone.
+            }
+            // Worktrees came or went.
+            if events.iter().any(|e| is_registration_change(&root, &e.path)) {
                 if let Some(watchers) = app.try_state::<Watchers>() {
                     watchers.watch_trees(&app, &repo_id);
                 }
@@ -59,6 +64,11 @@ impl Watchers {
         }
     }
 
+    /// The worktrees whose files are watched, by path: changes to others aren't seen.
+    pub fn watched_trees(&self) -> HashSet<String> {
+        self.trees.lock().unwrap().keys().cloned().collect()
+    }
+
     /// Watches the files of each of `repo`'s worktrees, and stops watching those that are gone.
     fn watch_trees(&self, app: &AppHandle, repo: &str) {
         let Ok(entries) = git::list_worktrees(Path::new(repo)) else { return };
@@ -69,7 +79,7 @@ impl Watchers {
             if trees.contains_key(&path) {
                 continue;
             }
-            if let Some(debouncer) = watch_tree(app, repo, Path::new(&path)) {
+            if let Some(debouncer) = watch_tree(app, &path) {
                 trees.insert(path, (repo.to_string(), debouncer));
             }
         }
@@ -120,18 +130,20 @@ impl Watchers {
 /// and nearly all of it is ignored.
 const MAX_CHECKED_PATHS: usize = 5000;
 
-/// Watches the files of the worktree at `root`, and tells the frontend when ones that show in its
-/// diff change: not the git directory, `node_modules` or anything the repository ignores.
-fn watch_tree(app: &AppHandle, repo: &str, root: &Path) -> Option<Debouncer<RecommendedWatcher>> {
+/// Watches the files of the worktree at `worktree` (its path as git lists it), and tells the
+/// frontend when ones that show in its diff change: not the git directory, `node_modules` or
+/// anything the repository ignores.
+fn watch_tree(app: &AppHandle, worktree: &str) -> Option<Debouncer<RecommendedWatcher>> {
     // Events carry real paths.
-    let root = std::fs::canonicalize(root).ok()?;
-    let (app, repo, base) = (app.clone(), repo.to_string(), root.clone());
+    let root = std::fs::canonicalize(worktree).ok()?;
+    let (app, worktree, base) = (app.clone(), worktree.to_string(), root.clone());
     let throttle = Arc::new(Throttle::default());
     // Longer than the git directory's: an agent writes files all the time while it works.
     let mut debouncer = new_debouncer(Duration::from_millis(800), move |res: DebounceEventResult| {
         let Ok(events) = res else { return };
         if shows_in_diff(&base, events.iter().map(|e| e.path.as_path())) {
-            throttle.fire(&app, &repo);
+            repos::files_changed(&worktree);
+            throttle.fire(&app, &worktree);
         }
     })
     .ok()?;
@@ -139,8 +151,9 @@ fn watch_tree(app: &AppHandle, repo: &str, root: &Path) -> Option<Debouncer<Reco
     Some(debouncer)
 }
 
-/// Each change of a worktree's files makes the frontend read every repository's status again, so
-/// while an agent keeps writing, it's told about once a second, and about the last change after.
+/// Each change of a worktree's files makes the frontend read the repositories again (only that
+/// worktree's status is read anew) and its diff, so while an agent keeps writing, it's told about
+/// once a second, and about the last change after.
 #[derive(Default)]
 struct Throttle {
     last: Mutex<Option<Instant>>,
@@ -151,19 +164,19 @@ struct Throttle {
 const NOTIFY_GAP: Duration = Duration::from_secs(1);
 
 impl Throttle {
-    fn fire(self: &Arc<Self>, app: &AppHandle, repo: &str) {
+    fn fire(self: &Arc<Self>, app: &AppHandle, worktree: &str) {
         let wait = self.last.lock().unwrap().map_or(Duration::ZERO, |at| NOTIFY_GAP.saturating_sub(at.elapsed()));
         if wait.is_zero() {
             *self.last.lock().unwrap() = Some(Instant::now());
-            let _ = app.emit(REPO_CHANGED, repo);
+            let _ = app.emit(FILES_CHANGED, worktree);
         } else if !self.pending.swap(true, Ordering::SeqCst) {
-            let (this, app, repo) = (Arc::clone(self), app.clone(), repo.to_string());
+            let (this, app, worktree) = (Arc::clone(self), app.clone(), worktree.to_string());
             std::thread::spawn(move || {
                 std::thread::sleep(wait);
                 // Cleared first: a change from here on asks for another notification.
                 *this.last.lock().unwrap() = Some(Instant::now());
                 this.pending.store(false, Ordering::SeqCst);
-                let _ = app.emit(REPO_CHANGED, &repo);
+                let _ = app.emit(FILES_CHANGED, &worktree);
             });
         }
     }
@@ -212,6 +225,13 @@ fn is_worktree_change(git_dir: &Path, path: &Path) -> bool {
     }
 }
 
+/// Whether `path` in the git directory is a worktree's registration: one added or removed.
+fn is_registration_change(git_dir: &Path, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(git_dir) else { return false };
+    let parts: Vec<_> = rel.components().filter_map(|c| if let Component::Normal(s) = c { s.to_str() } else { None }).collect();
+    matches!(parts.as_slice(), ["worktrees"] | ["worktrees", _] | ["worktrees", _, "gitdir"])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +249,10 @@ mod tests {
         assert!(is_worktree_change(root, Path::new("/r/.git/refs/heads/feat/x")));
         assert!(!is_worktree_change(root, Path::new("/r/.git/refs/remotes/origin/main")));
         assert!(!is_worktree_change(root, Path::new("/r/.git/index")));
+        assert!(is_registration_change(root, Path::new("/r/.git/worktrees/feat")));
+        assert!(is_registration_change(root, Path::new("/r/.git/worktrees/feat/gitdir")));
+        assert!(!is_registration_change(root, Path::new("/r/.git/worktrees/feat/HEAD")));
+        assert!(!is_registration_change(root, Path::new("/r/.git/refs/heads/main")));
     }
 
     #[test]

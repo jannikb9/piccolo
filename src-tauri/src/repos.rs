@@ -5,9 +5,11 @@ use crate::git::{self, ChangedFile, Commit, DiffOptions, DiffPatch, Result, Scop
 use crate::titles::auto_title;
 use crate::watch::Watchers;
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::thread;
+use std::time::Instant;
 use tauri::{AppHandle, State};
 use tauri_plugin_store::StoreExt;
 
@@ -72,6 +74,8 @@ pub struct RepoInfo {
     name: String,
     path: String,
     default_branch: Option<String>,
+    /// The default branch's commit: whether a worktree is merged is asked again when it moves.
+    default_branch_head: Option<String>,
     worktrees: Vec<WorktreeInfo>,
     /// Set when the repository can't be read, e.g. it was moved or deleted.
     error: Option<String>,
@@ -102,12 +106,53 @@ fn folder_name(path: &str) -> String {
         .map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned())
 }
 
-fn load_repo(path: &str) -> RepoInfo {
+/// The uncommitted changes last read for each worktree, by its path. A file edit can change
+/// nothing else about a worktree, so its next reading needs only `git status` again, and the other
+/// worktrees need none.
+#[derive(Default)]
+struct Statuses {
+    read: HashMap<String, ReadStatus>,
+    /// When each worktree's files last changed, as its watcher saw it.
+    changed: HashMap<String, Instant>,
+}
+
+struct ReadStatus {
+    /// The commit it was read at: a commit or a checkout changes it.
+    head: String,
+    paths: Vec<String>,
+    /// When `git status` started.
+    at: Instant,
+}
+
+fn statuses() -> &'static Mutex<Statuses> {
+    static STATUSES: OnceLock<Mutex<Statuses>> = OnceLock::new();
+    STATUSES.get_or_init(Default::default)
+}
+
+/// The worktree's files changed (watch.rs): its status is read again next time.
+pub fn files_changed(worktree: &str) {
+    statuses().lock().unwrap().changed.insert(worktree.to_string(), Instant::now());
+}
+
+impl Statuses {
+    /// The changed paths read for `worktree` at `head`, unless its files changed since.
+    fn get(&self, worktree: &str, head: &str) -> Option<Vec<String>> {
+        let read = self.read.get(worktree).filter(|r| r.head == head)?;
+        let changed_since = self.changed.get(worktree).is_some_and(|at| *at >= read.at);
+        (!changed_since).then(|| read.paths.clone())
+    }
+}
+
+/// Reads the repository at `path`. Its worktree list and branches are read every time (one
+/// command each); `git status` only for worktrees that changed, among the `watched` ones (those
+/// whose changes are seen, see watch.rs).
+fn load_repo(path: &str, watched: &HashSet<String>) -> RepoInfo {
     let mut repo = RepoInfo {
         id: path.to_string(),
         name: folder_name(path),
         path: path.to_string(),
         default_branch: None,
+        default_branch_head: None,
         worktrees: Vec::new(),
         error: None,
     };
@@ -122,41 +167,65 @@ fn load_repo(path: &str) -> RepoInfo {
             return repo;
         }
     };
-    repo.default_branch = git::default_branch(Path::new(path));
+    repo.default_branch = git::known_default_branch(Path::new(path));
+    let branches = git::branches(Path::new(path), repo.default_branch.as_deref()).unwrap_or_default();
+    repo.default_branch_head = branches.base_head.clone();
 
     let usable: Vec<_> = entries
         .into_iter()
         .enumerate()
         .filter(|(_, e)| !e.bare && !e.prunable)
         .collect();
-    // `git status` is the slow part; run it for all worktrees at once.
-    repo.worktrees = thread::scope(|s| {
-        let handles: Vec<_> = usable
+    let known: Vec<Option<Vec<String>>> = {
+        let statuses = statuses().lock().unwrap();
+        usable.iter().map(|(_, e)| if watched.contains(&e.path) { statuses.get(&e.path, &e.head) } else { None }).collect()
+    };
+    // `git status` is the slow part; run it for the worktrees that need it at once.
+    let paths: Vec<Option<Vec<String>>> = thread::scope(|s| {
+        let reads: Vec<_> = usable
             .iter()
-            .map(|(_, e)| s.spawn(|| (git::worktree_status(Path::new(&e.path)), git::unpushed(Path::new(&e.path)))))
-            .collect();
-        usable
-            .iter()
-            .zip(handles)
-            .map(|((index, e), handle)| {
-                let (status, unpushed) = handle.join().map_or((None, None), |(status, unpushed)| (status.ok(), unpushed));
-                let target = Target { repo: path.to_string(), branch: e.branch.clone(), worktree: e.path.clone() };
-                WorktreeInfo {
-                    id: e.path.clone(),
-                    repo_id: path.to_string(),
-                    path: e.path.clone(),
-                    name: folder_name(&e.path),
-                    branch: e.branch.clone(),
-                    auto_title: auto_title(&target),
-                    head: e.head.chars().take(7).collect(),
-                    is_main: *index == 0,
-                    dirty: status.as_ref().is_some_and(|s| s.dirty),
-                    unpushed,
-                    updated_at: status.map_or(0, |s| s.updated_at),
-                }
+            .zip(&known)
+            .map(|((_, e), known)| {
+                known.is_none().then(|| {
+                    s.spawn(|| {
+                        let at = Instant::now();
+                        let paths = git::changed_paths(Path::new(&e.path)).ok()?;
+                        if watched.contains(&e.path) {
+                            let read = ReadStatus { head: e.head.clone(), paths: paths.clone(), at };
+                            statuses().lock().unwrap().read.insert(e.path.clone(), read);
+                        }
+                        Some(paths)
+                    })
+                })
             })
+            .collect();
+        reads
+            .into_iter()
+            .zip(known)
+            .map(|(read, known)| known.or_else(|| read.and_then(|r| r.join().ok().flatten())))
             .collect()
     });
+    repo.worktrees = usable
+        .iter()
+        .zip(paths)
+        .map(|((index, e), paths)| {
+            let status = paths.map(|p| git::status_of(Path::new(&e.path), &p));
+            let target = Target { repo: path.to_string(), branch: e.branch.clone(), worktree: e.path.clone() };
+            WorktreeInfo {
+                id: e.path.clone(),
+                repo_id: path.to_string(),
+                path: e.path.clone(),
+                name: folder_name(&e.path),
+                branch: e.branch.clone(),
+                auto_title: auto_title(&target),
+                head: e.head.chars().take(7).collect(),
+                is_main: *index == 0,
+                dirty: status.as_ref().is_some_and(|s| s.dirty),
+                unpushed: e.branch.as_ref().and_then(|b| branches.unpushed.get(b).copied().flatten()),
+                updated_at: status.map_or(0, |s| s.updated_at),
+            }
+        })
+        .collect();
     repo
 }
 
@@ -173,9 +242,10 @@ pub async fn list_repos(app: AppHandle, repos: State<'_, Repos>, watchers: State
     for path in &paths {
         watchers.watch_new(&app, path);
     }
+    let watched = watchers.watched_trees();
     blocking(move || {
         Ok(thread::scope(|s| {
-            let handles: Vec<_> = paths.iter().map(|p| s.spawn(|| load_repo(p))).collect();
+            let handles: Vec<_> = paths.iter().map(|p| s.spawn(|| load_repo(p, &watched))).collect();
             handles.into_iter().filter_map(|h| h.join().ok()).collect()
         }))
     })
