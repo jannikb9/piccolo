@@ -62,7 +62,7 @@ const PullActionsContext = createContext<PullActions | null>(null);
 
 /**
  * What GitHub's pull request page offers, for the buttons across the pull request's view: mark it
- * ready for review (on its state, `ReadyButton`) or back to a draft, update its branch with the base
+ * ready for review or back to a draft, update its branch with the base
  * (on Overview's Merge tile, `UpdateBranch`), merge it, close or reopen it. One change at a time:
  * while one is made, they all wait.
  */
@@ -87,30 +87,11 @@ function usePullActions() {
 }
 
 /** Whether the signed-in user may mark it ready for review. */
-export const canMarkReady = (pull: PullDetail) => pull.state === "open" && pull.draft && pull.canEdit;
+const canMarkReady = (pull: PullDetail) => pull.state === "open" && pull.draft && pull.canEdit;
 
-/** "Ready for review", the half of a draft's state that ends it. */
-export function ReadyButton({ pull }: { pull: PullDetail }) {
-  const { run, busy, running } = usePullActions();
-  useShortcut("r", () => run("markReady"), canMarkReady(pull) && !busy);
-  return (
-    <Tooltip label="Mark it ready for review · R">
-      <button
-        type="button"
-        disabled={busy}
-        aria-busy={running === "markReady"}
-        onClick={() => run("markReady")}
-        className="flex items-center gap-1.5 border-l border-primary/60 pr-2.5 pl-2 text-add hover:bg-add-bg disabled:opacity-50 aria-busy:opacity-100"
-      >
-        <ActionIcon icon={Send} loading={running === "markReady"} />
-        Ready for review
-      </button>
-    </Tooltip>
-  );
-}
 
 /**
- * The title row's actions: merge it or reopen it, and the less frequent ones in a menu. Shown only
+ * The title row's actions: mark a draft ready for review, merge it or reopen it, and the less frequent ones in a menu. Shown only
  * where GitHub lets the signed-in user do it. `unmerged` is what its worktree has that GitHub
  * doesn't (see `localChanges`): merging then takes another step.
  */
@@ -122,7 +103,9 @@ export function Actions({ pull, unmerged }: { pull: PullDetail; unmerged: string
   // GitHub can't tell whether it can be merged while it merges it: read then, the button stays as it was clicked.
   const merging = open && merge.isPending;
   const bypass = merging ? merge.variables.bypass : canBypass;
+  const canReady = canMarkReady(pull);
   useShortcut("r", () => run("reopen"), canReopen && !busy);
+  useShortcut("r", () => run("markReady"), canReady && !busy);
   return (
     <span className="flex items-center gap-1.5">
       {error && (
@@ -131,6 +114,14 @@ export function Actions({ pull, unmerged }: { pull: PullDetail; unmerged: string
             <CircleAlert size={13} className="shrink-0" />
             <span className="truncate">{error.message ?? String(error)}</span>
           </span>
+        </Tooltip>
+      )}
+      {canReady && (
+        <Tooltip label="Mark it ready for review · R">
+          <HeaderButton disabled={busy} aria-busy={running === "markReady"} onClick={() => run("markReady")}>
+            <ActionIcon icon={Send} loading={running === "markReady"} />
+            Ready for review
+          </HeaderButton>
         </Tooltip>
       )}
       {(canMerge || canBypass || merging) && (

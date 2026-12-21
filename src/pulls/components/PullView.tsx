@@ -1,6 +1,5 @@
 import {
   ArrowLeft,
-  ArrowUpRight,
   ChevronRight,
   CircleAlert,
   FileDiff,
@@ -27,7 +26,7 @@ import { Checks } from "./Checks";
 import { Failures } from "./Failures";
 import { Bots, People, splitConversation } from "./Conversation";
 import { ConversationProvider } from "./Reply";
-import { Actions, canMarkReady, MoreMenu, PullActionsProvider, ReadyButton, UpdateBranch } from "./Actions";
+import { Actions, MoreMenu, PullActionsProvider, UpdateBranch } from "./Actions";
 import { LinearButton, LinearLinks } from "./Linear";
 import { Labels } from "./Metadata";
 import { Html } from "./Html";
@@ -125,16 +124,21 @@ export function PullView({
           </IconButton>
         )}
         {pull && <StateBadge pull={pull} />}
-        {pull ? <HeaderTitle pull={pull} /> : <NumberLink repo={repo} number={number} url={url} />}
-        {pull && (
-          <span className="ml-auto flex shrink-0 items-center gap-1">
-            <FreshnessMark freshness={freshness} />
-            <Actions pull={pull} unmerged={localChanges(local.worktree)} />
-            <CopyButton text={pull.headRef} label={`Copy branch ${pull.headRef}`} icon={GitBranch} shortcut="b" />
-            <LinearButton pull={pull} />
-            <MoreMenu pull={pull} />
-          </span>
+        {pull ? (
+          <HeaderTitle pull={pull} />
+        ) : (
+          <h1 className="min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg-faint">#{number}</h1>
         )}
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {pull && <Actions pull={pull} unmerged={localChanges(local.worktree)} />}
+          {pull && <FreshnessMark freshness={freshness} />}
+          {pull && <CopyButton text={pull.headRef} label={`Copy branch ${pull.headRef}`} icon={GitBranch} shortcut="b" />}
+          <IconButton label="Open on GitHub · O" onClick={() => openLink(url)}>
+            <GitHubMark />
+          </IconButton>
+          {pull && <LinearButton pull={pull} />}
+          {pull && <MoreMenu pull={pull} />}
+        </span>
       </header>
       {pull && (
         // Its two views, and what's done while reading them: the diff's controls and the agents on its worktree. A size container, as the review's toolbar is: its buttons show their labels where there's room.
@@ -241,9 +245,10 @@ function HeaderTitle({ pull }: { pull: PullDetail }) {
   return (
     <span className="group/title flex min-w-0 items-center gap-1.5">
       <Tooltip label={pull.title}>
-        <h1 className="selectable min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg">{pull.title}</h1>
+        <h1 className="selectable min-w-0 truncate text-[20px] font-semibold tracking-[-0.01em] text-fg">
+          {pull.title} <span className="font-normal text-fg-faint">#{pull.number}</span>
+        </h1>
       </Tooltip>
-      <NumberLink repo={pull.repo} number={pull.number} url={pull.url} />
       {pull.canEdit && (
         <IconButton label="Edit the title" onClick={start} className="shrink-0 opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100">
           <Pencil size={14} />
@@ -251,18 +256,6 @@ function HeaderTitle({ pull }: { pull: PullDetail }) {
       )}
       {edit.isError && <span className="shrink-0 text-[12px] text-del">Couldn't change the title</span>}
     </span>
-  );
-}
-
-/** Its number, which opens it on GitHub. */
-function NumberLink({ repo, number, url }: { repo: string; number: number; url: string }) {
-  return (
-    <Tooltip label={`Open ${repo}#${number} on GitHub · O`}>
-      <button type="button" onClick={() => openLink(url)} className="group/number flex shrink-0 items-center text-[20px] tracking-[-0.01em] text-fg-faint hover:text-accent">
-        #{number}
-        <ArrowUpRight size={14} className="text-fg-faint group-hover/number:text-accent" />
-      </button>
-    </Tooltip>
   );
 }
 
@@ -372,7 +365,7 @@ export function TabButton({
   );
 }
 
-/** Its state. A draft the signed-in user may mark ready has the button for it as its other half. */
+/** Its state. Marking a draft ready for review is with the title row's actions. */
 function StateBadge({ pull }: { pull: PullDetail }) {
   const [icon, label, className] =
     pull.state === "merged"
@@ -382,13 +375,6 @@ function StateBadge({ pull }: { pull: PullDetail }) {
         : pull.draft
           ? [<GitPullRequestDraft size={14} />, "Draft", "bg-bg-active text-fg-muted"]
           : [<GitPullRequest size={14} />, "Open", "bg-primary text-white"];
-  if (canMarkReady(pull))
-    return (
-      <span className="inline-flex h-6 shrink-0 items-stretch overflow-hidden rounded-full border border-primary/60 text-[12px] font-medium">
-        <span className={cn("flex items-center gap-1.5 pr-2 pl-2.5", className)}>{icon}{label}</span>
-        <ReadyButton pull={pull} />
-      </span>
-    );
   return <span className={cn("inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-[12px] font-medium", className)}>{icon}{label}</span>;
 }
 
