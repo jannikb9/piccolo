@@ -190,7 +190,8 @@ const menuItem =
   "flex h-8 cursor-default items-center gap-2 rounded px-2 outline-none data-[disabled]:opacity-50 data-[highlighted]:bg-bg-hover data-[highlighted]:text-fg";
 const menuLabel = "px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-fg-faint";
 
-const buttonFrame = "h-7 shrink-0 rounded-md border border-border bg-bg-raised text-[12px] font-medium text-fg";
+const buttonShape = "h-7 shrink-0 rounded-md text-[12px] font-medium text-fg";
+const buttonOutline = "border border-border bg-bg-raised";
 const buttonPart = "flex items-center gap-1.5 px-2 outline-none hover:bg-bg-hover";
 
 /**
@@ -206,6 +207,7 @@ export function SplitButton({
   children,
   menuLabel: chevronLabel,
   menu,
+  ghost = false,
 }: {
   tooltip: ReactNode;
   disabled: boolean;
@@ -215,7 +217,10 @@ export function SplitButton({
   menuLabel: string;
   /** The menu's items; no chevron without them. */
   menu: ReactNode | null;
+  /** Without its outline, for a row whose own line the outline would run along. */
+  ghost?: boolean;
 }) {
+  const buttonFrame = cn(buttonShape, !ghost && buttonOutline);
   const chevron = <ChevronDown className="size-3 text-fg-subtle" />;
   const content = (
     <DropdownMenuPrimitive.Portal>
@@ -237,7 +242,7 @@ export function SplitButton({
           type="button"
           aria-disabled={disabled}
           onClick={disabled ? undefined : (onClick ?? undefined)}
-          className={cn(buttonFrame, buttonPart, "aria-disabled:opacity-50 aria-disabled:hover:bg-bg-raised")}
+          className={cn(buttonFrame, buttonPart, "aria-disabled:opacity-50", ghost ? "aria-disabled:hover:bg-transparent" : "aria-disabled:hover:bg-bg-raised")}
         >
           {children}
           {!onClick && menu && chevron}
@@ -263,14 +268,17 @@ export function SplitButton({
   return (
     <div className={cn(buttonFrame, "flex items-stretch")}>
       <Tooltip label={tooltip}>
-        <button type="button" onClick={onClick} className={cn(buttonPart, "rounded-l-md")}>
+        <button type="button" onClick={onClick} className={cn(buttonPart, "rounded-l-md", ghost && "pr-1")}>
           {children}
         </button>
       </Tooltip>
       <DropdownMenuPrimitive.Root modal={false}>
         <DropdownMenuPrimitive.Trigger
           aria-label={chevronLabel}
-          className="grid w-6 place-items-center rounded-r-md border-l border-border text-fg-subtle outline-none hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-hover"
+          className={cn(
+            "grid place-items-center rounded-r-md text-fg-subtle outline-none hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-hover",
+            ghost ? "w-5" : "w-6 border-l border-border",
+          )}
         >
           <ChevronDown className="size-3" />
         </DropdownMenuPrimitive.Trigger>
@@ -405,6 +413,7 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
 
   return (
     <SplitButton
+      ghost
       tooltip={tooltip}
       disabled={busy}
       onClick={requesting ? sendToAuthor : askAgain}
