@@ -352,7 +352,15 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
   // A copied prompt becomes an agent's work once it takes it on, which can take a while, or never.
   const starting = activity.requests.some((r) => r.kind === "implement" && isUnderway(r) && !r.sessionId);
   const atWork = !!author && activity.requests.some((r) => r.kind === "implement" && isUnderway(r) && r.sessionId === author.id);
-  const working = current.some((s) => stateOf(s, requestOf(s)) === "busy");
+  const working = current.filter((s) => stateOf(s, requestOf(s)) === "busy");
+  // With no comments to send, the button says what's under way rather than offering a review
+  // in the middle of it: a click then opens the menu.
+  const atWorkOn = working.find((s) => requestOf(s)) ?? working[0];
+  const workKind = atWorkOn && requestOf(atWorkOn)?.kind;
+  const status = requesting || !atWorkOn ? null : workKind === "review" ? "Reviewing" : workKind === "implement" ? "Addressing" : "Working";
+  const statusLine = atWorkOn
+    ? `${sessionName(atWorkOn)} is ${workKind === "review" ? "reviewing the branch" : workKind === "implement" ? "addressing the comments" : "at work"}`
+    : "";
 
   // A click's session isn't in its own list.
   const reviewers = requesting ? connected : connected.filter((s) => s.id !== again?.id);
@@ -365,6 +373,11 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
       </TooltipLine>
       <span className="text-fg-subtle">{startedBy(threads, activity)}</span>
       {!author && starting && <span className="text-fg-subtle">A copied prompt hasn't been taken on yet</span>}
+    </span>
+  ) : status ? (
+    <span className="flex flex-col gap-0.5">
+      <span>{statusLine}</span>
+      <span className="text-fg-subtle">Click for its session, or to ask for a review</span>
     </span>
   ) : (
     <span className="flex flex-col gap-0.5">
@@ -416,7 +429,7 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
       ghost
       tooltip={tooltip}
       disabled={busy}
-      onClick={requesting ? sendToAuthor : askAgain}
+      onClick={requesting ? sendToAuthor : status ? null : askAgain}
       menuLabel={requesting ? "Send the comments elsewhere, or ask for a review" : "Ask for a review elsewhere"}
       menu={
         <>
@@ -447,14 +460,18 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
         </>
       }
     >
-      <ButtonIcon agent={busy ? undefined : requesting ? author?.agent : again?.agent} bot={requesting ? BuilderBot : ReviewerBot} copied={copied} />
+      <ButtonIcon
+        agent={busy ? undefined : requesting ? author?.agent : status ? atWorkOn?.agent : again?.agent}
+        bot={requesting || workKind === "implement" ? BuilderBot : ReviewerBot}
+        copied={copied}
+      />
       {/* A narrow row keeps the mark and the count. */}
-      <span className="hidden @2xl:inline">{copied ? "Copied" : requesting ? "Request changes" : "Review"}</span>
+      <span className="hidden @2xl:inline">{copied ? "Copied" : requesting ? "Request changes" : (status ?? "Review")}</span>
       {!copied && requesting && (
         <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10.5px] font-semibold text-accent-fg">{threads.length}</span>
       )}
       {/* An agent on the branch is at work; the menu says which. */}
-      {working && <LoaderCircle className="size-3 animate-spin text-mod" />}
+      {working.length > 0 && <LoaderCircle className="size-3 animate-spin text-mod" />}
     </SplitButton>
   );
 }
