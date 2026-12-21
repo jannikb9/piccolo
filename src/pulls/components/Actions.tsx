@@ -418,17 +418,17 @@ export function UpdateBranch({ pull }: { pull: PullDetail }) {
   useShortcut("U", () => setOpen((o) => !o), shown && !busy);
   if (!shown && !loading) return null;
   return (
-    <span className="ml-auto inline-flex h-6 shrink-0 items-stretch overflow-hidden rounded-md border border-border">
-      <Tooltip label="Merge the base branch into this one · U">
+    <span className="inline-flex h-6 shrink-0 items-stretch">
+      <Tooltip label="Update the branch: merge the base branch into it · U">
         <button
           type="button"
           disabled={busy}
           aria-busy={loading}
           onClick={() => run("updateMerge")}
-          className="flex items-center gap-1.5 px-2 text-[12px] font-medium whitespace-nowrap text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50 aria-busy:opacity-100"
+          className="flex items-center gap-1.5 rounded-l-md pr-1 pl-1.5 text-[12px] font-medium whitespace-nowrap text-fg-muted hover:bg-bg-hover hover:text-fg disabled:opacity-50 aria-busy:opacity-100"
         >
           <ActionIcon icon={RefreshCcw} loading={loading} size={12} />
-          Update branch
+          Update
         </button>
       </Tooltip>
       <Popover.Root open={open} onOpenChange={setOpen}>
@@ -437,7 +437,7 @@ export function UpdateBranch({ pull }: { pull: PullDetail }) {
             type="button"
             aria-label="Ways to update (⇧U)"
             disabled={busy}
-            className="flex w-5 items-center justify-center border-l border-border text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-50"
+            className="flex w-5 items-center justify-center rounded-r-md text-fg-subtle hover:bg-bg-hover hover:text-fg disabled:opacity-50 data-[state=open]:bg-bg-hover"
           >
             <ChevronDown size={12} />
           </button>

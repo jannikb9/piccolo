@@ -355,9 +355,13 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
   const working = current.filter((s) => stateOf(s, requestOf(s)) === "busy");
   // With no comments to send, the button says what's under way rather than offering a review
   // in the middle of it: a click then opens the menu.
-  const atWorkOn = working.find((s) => requestOf(s)) ?? working[0];
-  const workKind = atWorkOn && requestOf(atWorkOn)?.kind;
-  const status = requesting || !atWorkOn ? null : workKind === "review" ? "Reviewing" : workKind === "implement" ? "Addressing" : "Working";
+  // From the click on, not once the session says it took it on: no flash of the button as it was.
+  const pendingKind = send.isPending ? "implement" : review.isPending ? "review" : null;
+  const pendingSession = current.find((s) => s.id === (send.isPending ? send.variables : review.isPending ? review.variables : null));
+  const atWorkOn = pendingSession ?? working.find((s) => requestOf(s)) ?? working[0];
+  const workKind = pendingSession ? pendingKind : atWorkOn && requestOf(atWorkOn)?.kind;
+  const status =
+    (requesting && !pendingSession) || !atWorkOn ? null : workKind === "review" ? "Reviewing" : workKind === "implement" ? "Addressing" : "Working";
   const statusLine = atWorkOn
     ? `${sessionName(atWorkOn)} is ${workKind === "review" ? "reviewing the branch" : workKind === "implement" ? "addressing the comments" : "at work"}`
     : "";
@@ -366,18 +370,18 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
   const reviewers = requesting ? connected : connected.filter((s) => s.id !== again?.id);
   const builders = connected.filter((s) => s.id !== author?.id);
 
-  const tooltip = requesting ? (
+  const tooltip = status ? (
+    <span className="flex flex-col gap-0.5">
+      <span>{statusLine}</span>
+      <span className="text-fg-subtle">Click for its session, or to ask for a review</span>
+    </span>
+  ) : requesting ? (
     <span className="flex flex-col gap-0.5">
       <TooltipLine shortcut={sendShortcut && "⌘⇧↩"}>
         {author ? `Send to ${sessionName(author)}: ${plural(threads.length, "comment")}` : `Ask an agent to address ${plural(threads.length, "comment")}`}
       </TooltipLine>
       <span className="text-fg-subtle">{startedBy(threads, activity)}</span>
       {!author && starting && <span className="text-fg-subtle">A copied prompt hasn't been taken on yet</span>}
-    </span>
-  ) : status ? (
-    <span className="flex flex-col gap-0.5">
-      <span>{statusLine}</span>
-      <span className="text-fg-subtle">Click for its session, or to ask for a review</span>
     </span>
   ) : (
     <span className="flex flex-col gap-0.5">
@@ -428,8 +432,8 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
     <SplitButton
       ghost
       tooltip={tooltip}
-      disabled={busy}
-      onClick={requesting ? sendToAuthor : status ? null : askAgain}
+      disabled={busy && !status}
+      onClick={status ? null : requesting ? sendToAuthor : askAgain}
       menuLabel={requesting ? "Send the comments elsewhere, or ask for a review" : "Ask for a review elsewhere"}
       menu={
         <>
@@ -461,17 +465,17 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
       }
     >
       <ButtonIcon
-        agent={busy ? undefined : requesting ? author?.agent : status ? atWorkOn?.agent : again?.agent}
+        agent={status ? atWorkOn?.agent : busy ? undefined : requesting ? author?.agent : again?.agent}
         bot={requesting || workKind === "implement" ? BuilderBot : ReviewerBot}
         copied={copied}
       />
       {/* A narrow row keeps the mark and the count. */}
-      <span className="hidden @2xl:inline">{copied ? "Copied" : requesting ? "Request changes" : (status ?? "Review")}</span>
-      {!copied && requesting && (
+      <span className="hidden @2xl:inline">{copied ? "Copied" : (status ?? (requesting ? "Request changes" : "Review"))}</span>
+      {!copied && requesting && !status && (
         <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10.5px] font-semibold text-accent-fg">{threads.length}</span>
       )}
       {/* An agent on the branch is at work; the menu says which. */}
-      {working.length > 0 && <LoaderCircle className="size-3 animate-spin text-mod" />}
+      {(working.length > 0 || !!pendingSession) && <LoaderCircle className="size-3 animate-spin text-mod" />}
     </SplitButton>
   );
 }

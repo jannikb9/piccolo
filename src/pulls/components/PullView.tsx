@@ -471,9 +471,7 @@ function Readiness({ pull }: { pull: PullDetail }) {
   const jump = scrollToSection;
   return (
     <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
-      <Tile label="Merge" summary={merge}>
-        <UpdateBranch pull={pull} />
-      </Tile>
+      <Tile label="Merge" summary={merge} action={<UpdateBranch pull={pull} />} />
       <Tile label="Checks" summary={checks} onClick={() => jump(document.getElementById("failures") ? "failures" : "checks")} />
       <Tile label="Reviews" summary={reviews} onClick={() => jump("conversation")}>
         <ReviewerFaces pull={pull} />
@@ -492,7 +490,8 @@ const DOT: Record<Tone, string> = {
 };
 
 /** One of them: a button where it jumps to its section. `children` go at the end of its last line. */
-function Tile({ label, summary, onClick, children }: { label: string; summary: { tone: Tone; title: string; detail: string }; onClick?: () => void; children?: ReactNode }) {
+/** A summary of one side of it; `action`, a small control, sits on its top row and leaves the detail line whole. */
+function Tile({ label, summary, onClick, children, action }: { label: string; summary: { tone: Tone; title: string; detail: string }; onClick?: () => void; children?: ReactNode; action?: ReactNode }) {
   const className = "flex min-w-0 flex-col items-start gap-1 rounded-lg border border-border-subtle bg-bg-raised px-3 py-2.5 text-left";
   const content = (
     <>
@@ -500,6 +499,7 @@ function Tile({ label, summary, onClick, children }: { label: string; summary: {
         <span className={cn("size-2 rounded-full", DOT[summary.tone])} />
         {label}
         {onClick && <ChevronRight size={12} className="ml-auto" />}
+        {action && <span className="-my-1.5 ml-auto flex font-medium tracking-normal normal-case">{action}</span>}
       </span>
       <span className={cn("text-[14px] font-semibold", toneText[summary.tone])}>{summary.title}</span>
       <span className="flex h-6 w-full min-w-0 items-center gap-2">
