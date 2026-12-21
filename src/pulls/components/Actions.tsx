@@ -1,5 +1,5 @@
 import * as Popover from "@radix-ui/react-popover";
-import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, Link, LoaderCircle, RefreshCcw, RotateCcw, Send, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Check, ChevronDown, CircleAlert, Ellipsis, GitMerge, GitPullRequestClosed, GitPullRequestDraft, LoaderCircle, RefreshCcw, RotateCcw, Send, TriangleAlert, type LucideIcon } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { mergeMessage, type MergeMessage } from "../lib/mergeMessage";
 import { useMerge, usePullAction, usePullCommits, type PullAction } from "../lib/queries";
@@ -480,14 +480,13 @@ function MenuItem({ title, detail, icon, danger, disabled, onClick }: { title: s
 }
 
 /**
- * What's needed less often: copying its link (also with L), and, where the signed-in user may,
- * putting it back to a draft and closing it, which asks to be clicked twice.
+ * What's needed less often, shown only where the signed-in user may: putting it back to a draft,
+ * and closing it, which asks to be clicked twice.
  */
 export function MoreMenu({ pull }: { pull: PullDetail }) {
   const { run: onRun, busy, running } = usePullActions();
   const [open, setOpen] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
-  const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!open) setConfirmClose(false);
   }, [open]);
@@ -495,20 +494,13 @@ export function MoreMenu({ pull }: { pull: PullDetail }) {
     setOpen(false);
     onRun(a);
   };
-  const copyLink = () => {
-    setOpen(false);
-    void navigator.clipboard.writeText(pull.url).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1200);
-    });
-  };
   const editable = pull.state === "open" && pull.canEdit;
   const loading = running === "convertToDraft" || running === "close";
-  useShortcut("m", () => setOpen((o) => !o));
-  useShortcut("l", copyLink);
+  useShortcut("m", () => setOpen((o) => !o), editable);
+  if (!editable) return null;
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
-      <Tooltip label={copied ? "Link copied" : "More · M"}>
+      <Tooltip label="More · M">
         <Popover.Trigger asChild>
           <button
             type="button"
@@ -516,26 +508,23 @@ export function MoreMenu({ pull }: { pull: PullDetail }) {
             aria-busy={loading}
             className="inline-flex size-7 items-center justify-center rounded-md text-fg-subtle hover:bg-bg-hover hover:text-fg aria-busy:opacity-100 data-[state=open]:bg-bg-active"
           >
-            {copied ? <Check size={15} /> : <ActionIcon icon={Ellipsis} loading={loading} size={15} />}
+            <ActionIcon icon={Ellipsis} loading={loading} size={15} />
           </button>
         </Popover.Trigger>
       </Tooltip>
       <Popover.Portal>
         <Popover.Content align="end" sideOffset={6} className="z-50 w-64 rounded-lg border border-border bg-bg-raised p-1 shadow-xl shadow-black/30">
-          <MenuItem title="Copy link" detail="To the pull request on GitHub · L" icon={<Link size={14} />} onClick={copyLink} />
-          {editable && !pull.draft && (
+          {!pull.draft && (
             <MenuItem title="Convert to draft" detail="Not ready for review yet." icon={<GitPullRequestDraft size={14} />} disabled={busy} onClick={() => run("convertToDraft")} />
           )}
-          {editable && (
-            <MenuItem
-              title={confirmClose ? "Click again to close it" : "Close pull request"}
-              detail={confirmClose ? `Closes #${pull.number} without merging. It can be reopened.` : "Without merging."}
-              icon={<GitPullRequestClosed size={14} />}
-              danger
-              disabled={busy}
-              onClick={() => (confirmClose ? run("close") : setConfirmClose(true))}
-            />
-          )}
+          <MenuItem
+            title={confirmClose ? "Click again to close it" : "Close pull request"}
+            detail={confirmClose ? `Closes #${pull.number} without merging. It can be reopened.` : "Without merging."}
+            icon={<GitPullRequestClosed size={14} />}
+            danger
+            disabled={busy}
+            onClick={() => (confirmClose ? run("close") : setConfirmClose(true))}
+          />
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

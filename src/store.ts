@@ -41,6 +41,8 @@ type State = {
   codeTheme: CodeThemeId;
   /** GitHub logins that review code as a bot on a person's account (see `parseLogins`). */
   reviewBots: string[];
+  /** repo → the apps whose previews show without unfolding the rest. */
+  favoritePreviews: Record<string, string[]>;
   /** worktreeId → set of viewed file paths */
   viewed: Record<string, PathSet>;
   /**
@@ -79,6 +81,7 @@ type State = {
   toggleHideImports: () => void;
   setCodeTheme: (theme: CodeThemeId) => void;
   setReviewBots: (logins: string[]) => void;
+  toggleFavoritePreview: (repo: string, app: string) => void;
   toggleViewed: (worktreeId: string, path: string) => void;
   setCollapsed: (worktreeId: string, path: string, collapsed: boolean) => void;
   setActivePath: (path: string | null) => void;
@@ -118,6 +121,7 @@ export const useStore = create<State>()(
       hideImports: false,
       codeTheme: "github",
       reviewBots: [],
+      favoritePreviews: {},
       viewed: {},
       collapsed: {},
       activePath: null,
@@ -145,6 +149,13 @@ export const useStore = create<State>()(
       toggleHideImports: () => set((s) => ({ hideImports: !s.hideImports })),
       setCodeTheme: (codeTheme) => set({ codeTheme }),
       setReviewBots: (reviewBots) => set({ reviewBots }),
+      toggleFavoritePreview: (repo, app) =>
+        set((s) => {
+          const apps = s.favoritePreviews[repo] ?? [];
+          const next = apps.includes(app) ? apps.filter((a) => a !== app) : [...apps, app];
+          const { [repo]: _, ...rest } = s.favoritePreviews;
+          return { favoritePreviews: next.length ? { ...rest, [repo]: next } : rest };
+        }),
       // Like GitHub: marking a file viewed collapses it, un-marking expands it again.
       toggleViewed: (wt, path) =>
         set((s) => {
@@ -241,6 +252,7 @@ export const useStore = create<State>()(
         hideImports: s.hideImports,
         codeTheme: s.codeTheme,
         reviewBots: s.reviewBots,
+        favoritePreviews: s.favoritePreviews,
         fileTab: s.fileTab,
         seenCommits: s.seenCommits,
       }),

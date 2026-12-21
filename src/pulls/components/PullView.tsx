@@ -9,6 +9,7 @@ import {
   GitPullRequestClosed,
   GitPullRequestDraft,
   Layers,
+  Link,
   Pencil,
   RefreshCw,
 } from "lucide-react";
@@ -133,6 +134,7 @@ export function PullView({
           {pull && <Actions pull={pull} unmerged={localChanges(local.worktree)} />}
           {pull && <FreshnessMark freshness={freshness} />}
           {pull && <CopyButton text={pull.headRef} label={`Copy branch ${pull.headRef}`} icon={GitBranch} shortcut="b" />}
+          <CopyButton text={url} label="Copy link" icon={Link} shortcut="l" />
           <IconButton label="Open on GitHub · O" onClick={() => openLink(url)}>
             <GitHubMark />
           </IconButton>
@@ -298,7 +300,7 @@ function Detail({
       <Readiness pull={pull} />
       {pull.stack && <StackMap pull={{ ...pull, stack: pull.stack }} />}
       <Failures pull={pull} selected={failure} onSelect={setFailure} />
-      <Previews previews={pull.previews} />
+      <Previews repo={pull.repo} previews={pull.previews} />
       {/* Keyed, so a comment being written doesn't carry over to another pull request. */}
       <ConversationProvider key={pull.id} pull={pull}>
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">

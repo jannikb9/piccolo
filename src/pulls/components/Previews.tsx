@@ -1,5 +1,6 @@
-import { ChevronRight, ExternalLink, Hammer, Rocket } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, Hammer, Rocket, Star } from "lucide-react";
 import { useState } from "react";
+import { useStore } from "../../store";
 import { openLink } from "../lib/api";
 import { cn } from "../lib/utils";
 import type { Preview, PreviewState } from "../types";
@@ -22,12 +23,18 @@ function byApp(previews: Preview[]): AppPreviews[] {
   return [...apps.entries()].map(([app, previews]) => ({ app, previews }));
 }
 
+const NO_FAVORITES: string[] = [];
+
 /**
  * The pull request's deployments, to open in a click: the apps a bot listed, or else GitHub's
  * deployments, or else Vercel's projects. The rest are mostly the same deployments under raw URLs,
- * so they fold away.
+ * so they fold away. Only the repository's favorite apps show until the section is unfolded: a
+ * repository can have a great many.
  */
-export function Previews({ previews }: { previews: Preview[] }) {
+export function Previews({ repo, previews }: { repo: string; previews: Preview[] }) {
+  const favorites = useStore((s) => s.favoritePreviews[repo] ?? NO_FAVORITES);
+  const toggleFavorite = useStore((s) => s.toggleFavoritePreview);
+  const [expanded, setExpanded] = useState(false);
   // The best source there is leads; the others mostly list the same deployments again.
   const comment = previews.filter((p) => p.source === "comment");
   const deployed = previews.filter((p) => p.source === "deployment");
@@ -38,17 +45,42 @@ export function Previews({ previews }: { previews: Preview[] }) {
   const listed = comment.length ? comment : deployed;
   const [showSecondary, setShowSecondary] = useState(false);
   if (previews.length === 0) return null;
+  const apps = byApp(primary);
+  const starred = apps.filter((a) => favorites.includes(a.app));
+  const rest = apps.filter((a) => !favorites.includes(a.app));
+  // Unfolded, they keep their places, so starring one doesn't move the card being clicked.
+  const shown = expanded ? apps : starred;
+  const hidden = rest.length + (secondary.length > 0 ? 1 : 0);
   return (
     <section id="previews">
-      <SectionTitle count={byApp(primary).length}>Previews</SectionTitle>
-      {primary.length > 0 && (
+      <SectionTitle
+        count={apps.length}
+        right={
+          hidden > 0 && (
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-fg-subtle hover:bg-bg-hover hover:text-fg"
+            >
+              {expanded ? "Show favorites only" : starred.length ? `Show all ${apps.length}` : "Show"}
+              <ChevronDown size={13} className={cn(expanded && "rotate-180")} />
+            </button>
+          )
+        }
+      >
+        Previews
+      </SectionTitle>
+      {shown.length > 0 && (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-2">
-          {byApp(primary).map((a) => (
-            <AppCard key={a.app} app={a} />
+          {shown.map((a) => (
+            <AppCard key={a.app} app={a} favorite={favorites.includes(a.app)} onFavorite={() => toggleFavorite(repo, a.app)} />
           ))}
         </div>
       )}
-      {secondary.length > 0 && (
+      {!expanded && starred.length === 0 && rest.length > 0 && (
+        <p className="text-[12.5px] text-fg-faint">Star the ones you open often to keep them here.</p>
+      )}
+      {expanded && secondary.length > 0 && (
         <div className="mt-2">
           <button
             type="button"
@@ -73,7 +105,7 @@ export function Previews({ previews }: { previews: Preview[] }) {
   );
 }
 
-function AppCard({ app }: { app: AppPreviews }) {
+function AppCard({ app, favorite, onFavorite }: { app: AppPreviews; favorite: boolean; onFavorite: () => void }) {
   const states = app.previews.map((p) => p.state);
   const state: PreviewState = states.includes("failed")
     ? "failed"
@@ -95,18 +127,34 @@ function AppCard({ app }: { app: AppPreviews }) {
             <span className={cn("size-2 shrink-0 rounded-full", STATE[state].dot)} />
           </Tooltip>
         )}
-        {inspect && (
-          <Tooltip label="See the build">
+        <span className="ml-auto flex shrink-0 items-center">
+          {inspect && (
+            <Tooltip label="See the build">
+              <button
+                type="button"
+                aria-label="See the build"
+                onClick={() => openLink(inspect)}
+                className="inline-flex size-6 items-center justify-center rounded text-fg-faint opacity-0 group-hover:opacity-100 hover:bg-bg-hover hover:text-fg"
+              >
+                <Hammer size={12} />
+              </button>
+            </Tooltip>
+          )}
+          <Tooltip label={favorite ? "Remove from favorites" : "Add to favorites: shown without unfolding Previews"}>
             <button
               type="button"
-              aria-label="See the build"
-              onClick={() => openLink(inspect)}
-              className="ml-auto inline-flex size-6 items-center justify-center rounded text-fg-faint opacity-0 group-hover:opacity-100 hover:bg-bg-hover hover:text-fg"
+              aria-label={favorite ? "Remove from favorites" : "Add to favorites"}
+              aria-pressed={favorite}
+              onClick={onFavorite}
+              className={cn(
+                "inline-flex size-6 items-center justify-center rounded hover:bg-bg-hover",
+                favorite ? "text-warn" : "text-fg-faint opacity-0 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100",
+              )}
             >
-              <Hammer size={12} />
+              <Star size={13} fill={favorite ? "currentColor" : "none"} />
             </button>
           </Tooltip>
-        )}
+        </span>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {app.previews.map((p) => (
