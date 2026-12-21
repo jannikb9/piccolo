@@ -48,7 +48,7 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
 
   return (
     <main className="flex h-full min-w-0 flex-col bg-bg">
-      <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2.5 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
+      <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2.5 px-5", leading && "pl-[86px]")}>
         {leading}
         {pull && <LocalBadge id={pull.id} state={entry?.state ?? (pull.closed ? "closed" : "open")} />}
         {pull ? (

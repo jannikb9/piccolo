@@ -117,7 +117,7 @@ export function PullView({
   const view = (
     <main className="flex h-full min-w-0 flex-col bg-bg">
       {/* What it is: its state, title and number, and what can be done to it. */}
-      <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2.5 border-b border-border-subtle px-5", leading && "pl-[86px]")}>
+      <header data-tauri-drag-region className={cn("flex h-13 shrink-0 items-center gap-2.5 px-5", leading && "pl-[86px]")}>
         {leading}
         {previous && (
           <IconButton label={`Back to ${previous.replace(/^[^/]+\//, "")}`} onClick={() => select(previous)} className="-ml-2">
