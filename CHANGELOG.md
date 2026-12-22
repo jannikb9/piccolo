@@ -5,6 +5,17 @@ installed version when it offers an update, and the release's GitHub page shows 
 release needs a `## <version> — <date>` section before `scripts/release.sh` publishes it. Keep
 each entry on one line, as both show line breaks as they are.
 
+## 2.1.0 — 2026-12-22
+
+- **Agents answer review bots**: a review bot's comment on GitHub can be added to the changes you request. The agent addresses it with the rest, and replies to it on GitHub as well as in Piccolo. Settings takes the usernames of bots that review from a person's account.
+- **The `piccolo` command works with pull requests**: `--pr` takes a branch, a link or a number from any folder, and a review request finds its own worktree. What agents are told is shorter, and has them commit their fixes.
+- **A shorter pull request header**: the state, title and actions are in one row, the tabs in the next. One button asks for a review or requests changes, and says when an agent is addressing, reviewing or working. Linear issues are linked at the top.
+- **A tidier sidebar**: sections are called My pull requests and My reviews, fold smoothly, and can each be hidden. Merged lists yours from today or the last week, and a pull request slides to its new place when it moves.
+- **Pull requests stay up to date**: the open one follows GitHub by itself, says what GitHub is still doing, such as updating the branch, and says when it can't be read.
+- **Safer merging**: Merge is off while the worktree has uncommitted changes or unpushed commits. Its menu can merge anyway, and the dialog says what's left out.
+- **Piccolo's own look**: pull requests have their own icons, and quiet fills replace outlines and solid pills.
+- **Less work in the background**: Piccolo runs git only for what changed, and at most 8 commands at once.
+
 ## 2.0.1 — 2026-12-14
 
 - **Create on GitHub**: a local pull request's header pushes the branch and opens it on GitHub as a draft, with its title and description. The agent that opened it is told, so it doesn't open one too.
