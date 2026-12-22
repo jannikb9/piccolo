@@ -169,6 +169,9 @@ export type CommentMessage = {
   unread: boolean;
 };
 
+/** The comment on GitHub a thread is made from: `pull` and `thread` are node ids, `thread` null outside the code. */
+export type GithubSource = { pull: string; thread: string | null; url: string };
+
 /** A comment on some lines and its replies. Stored per branch; agents answer via the `piccolo` CLI. */
 export type Thread = {
   id: number;

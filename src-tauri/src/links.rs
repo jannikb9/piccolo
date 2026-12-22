@@ -171,6 +171,19 @@ fn github_current_slug(cwd: &Path, slug: &str) -> Result<Option<String>> {
     }
 }
 
+/// [`find_repo`], asking GitHub about renamed repositories.
+pub fn find_known_repo(paths: &[String], slug: &str) -> Result<Option<(String, String)>> {
+    find_repo(paths, slug, github_current_slug)
+}
+
+/// The GitHub repository of the clone at `repo`: its `origin`'s, else its first GitHub remote's.
+pub fn repo_slug(repo: &Path) -> Option<String> {
+    let out = git::git(repo, &["config", "--get-regexp", r"^remote\..*\.url$"]).ok()?;
+    let mut remotes = parse_remote_urls(&out);
+    remotes.sort_by_key(|(name, _)| name != "origin");
+    remotes.iter().find_map(|(_, url)| github_slug(url))
+}
+
 /// The path of the known repository (see `repos::known_paths`) whose remote is GitHub's repository `slug` ("owner/name"), so
 /// a pull request listed from GitHub can be shown in the worktree with its branch.
 #[tauri::command]
@@ -231,10 +244,24 @@ pub enum OpenedPull {
 /// The pull request's branch, from `gh pr view --json headRefName,isCrossRepository`.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Head {
+pub struct Head {
     head_ref_name: String,
     /// From a fork, so its branch isn't on the repository's remote.
     is_cross_repository: bool,
+}
+
+impl Head {
+    /// The local branch the pull request is checked out as.
+    pub fn branch(&self, number: u64) -> String {
+        if self.is_cross_repository { format!("pr/{number}") } else { self.head_ref_name.clone() }
+    }
+}
+
+/// Asks GitHub for the branch of pull request `number` of `slug`, from the clone at `repo`.
+pub fn pull_head(repo: &Path, slug: &str, number: u64) -> Result<Head> {
+    let out = pulls::gh(repo, &["pr", "view", &number.to_string(), "--repo", slug, "--json", "headRefName,isCrossRepository"])?
+        .ok_or("Opening pull requests needs the GitHub CLI (gh), signed in to GitHub")?;
+    serde_json::from_str(&out).map_err(|e| format!("Unexpected answer from gh: {e}"))
 }
 
 /// Checks out the pull request at `url` (`https://github.com/<owner>/<repo>/pull/<number>`) in a
@@ -253,17 +280,9 @@ pub async fn open_pull(repos: State<'_, Repos>, url: String) -> Result<OpenedPul
         let Some((repo, remote)) = find_repo(&crate::repos::known_paths(&added), &link.slug(), github_current_slug)? else {
             return Ok(OpenedPull::MissingRepo { repo: link.slug() });
         };
-        let out = pulls::gh(
-            Path::new(&repo),
-            &["pr", "view", &link.number.to_string(), "--repo", &link.slug(), "--json", "headRefName,isCrossRepository"],
-        )?
-        .ok_or("Opening pull requests needs the GitHub CLI (gh), signed in to GitHub")?;
-        let head: Head = serde_json::from_str(&out).map_err(|e| format!("Unexpected answer from gh: {e}"))?;
-        let (branch, source) = if head.is_cross_repository {
-            (format!("pr/{}", link.number), format!("refs/pull/{}/head", link.number))
-        } else {
-            (head.head_ref_name.clone(), format!("refs/heads/{}", head.head_ref_name))
-        };
+        let head = pull_head(Path::new(&repo), &link.slug(), link.number)?;
+        let branch = head.branch(link.number);
+        let source = if head.is_cross_repository { format!("refs/pull/{}/head", link.number) } else { format!("refs/heads/{branch}") };
         let refspec = format!("+{source}:refs/remotes/{remote}/{branch}");
         let repo_path = Path::new(&repo);
 

@@ -154,6 +154,16 @@ pub struct NewImage {
     pub data: Vec<u8>,
 }
 
+/// The comment on GitHub a thread was made from, so an agent can answer it there, too.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GithubSource {
+    /// The pull request's node id.
+    pub pull: String,
+    /// The code thread's node id; `None` for a comment on the pull request as a whole, or a review.
+    pub thread: Option<String>,
+    pub url: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Thread {
@@ -175,6 +185,9 @@ pub struct Thread {
     /// The diff around the commented lines when the comment was made.
     pub excerpt: Vec<ExcerptRow>,
     pub messages: Vec<Message>,
+    /// Where it came from, when it was added from GitHub.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub github: Option<GithubSource>,
     pub created_at: i64,
     pub updated_at: i64,
     /// First line number and text of the commented lines on the end side, for relocating them.
@@ -325,6 +338,7 @@ impl Store {
             ("messages", "liked_by", "TEXT"),
             ("messages", "session_id", "TEXT"),
             ("threads", "dismissed", "INTEGER NOT NULL DEFAULT 0"),
+            ("threads", "github", "TEXT"),
             ("session_worktrees", "agent", "TEXT"),
             ("review_requests", "kind", "TEXT NOT NULL DEFAULT 'review'"),
             ("review_requests", "threads", "TEXT"),
@@ -510,6 +524,19 @@ impl Store {
         save_images(&tx, &self.images_dir, message, images)?;
         sql(tx.commit())?;
         Ok(id)
+    }
+
+    /// The branch thread `id` is on.
+    pub fn thread_target(&self, id: i64) -> Result<Target> {
+        let target = sql(self.conn.query_row("SELECT repo, branch, worktree FROM threads WHERE id = ?1", [id], target_from_row).optional())?;
+        target.ok_or_else(|| format!("No comment #{id}"))
+    }
+
+    /// Records that thread `id` was made from the comment `source` on GitHub.
+    pub fn set_github_source(&self, id: i64, source: &GithubSource) -> Result<()> {
+        let json = serde_json::to_string(source).map_err(|e| e.to_string())?;
+        sql(self.conn.execute("UPDATE threads SET github = ?2 WHERE id = ?1", params![id, json]))?;
+        Ok(())
     }
 
     pub fn reply(&mut self, thread_id: i64, by: By, body: &str, images: &[NewImage]) -> Result<()> {
@@ -725,6 +752,11 @@ fn insert_message(conn: &Connection, thread_id: i64, by: By, body: &str, now: i6
     Ok(id)
 }
 
+/// A row's `repo`, `branch` and `worktree`.
+pub(crate) fn target_from_row(row: &Row) -> rusqlite::Result<Target> {
+    Ok(Target { repo: row.get("repo")?, branch: row.get("branch")?, worktree: row.get("worktree")? })
+}
+
 fn thread_from_row(row: &Row) -> rusqlite::Result<Thread> {
     let path: String = row.get("path")?;
     let range = (!path.is_empty())
@@ -748,6 +780,7 @@ fn thread_from_row(row: &Row) -> rusqlite::Result<Thread> {
         dismissed: row.get("dismissed")?,
         excerpt: serde_json::from_str(&json("excerpt")?).unwrap_or_default(),
         messages: Vec::new(),
+        github: row.get::<_, Option<String>>("github")?.and_then(|json| serde_json::from_str(&json).ok()),
         created_at: row.get("created_at")?,
         updated_at: row.get("updated_at")?,
         anchor_start: row.get("anchor_start")?,
@@ -914,22 +947,33 @@ pub async fn add_thread(
     range: LineRange,
     body: String,
     images: Vec<ImageUpload>,
+    github: Option<GithubSource>,
 ) -> Result<i64> {
     blocking(move || {
         let wt = Path::new(&path);
         let diff_range = DiffRange::resolve(wt, base.as_deref(), &scope)?;
         let images = decode_images(images)?;
         let new = NewThread { by: By::REVIEWER, path: &file, old_path: old_file.as_deref(), range, body: &body, images: &images };
-        Store::open()?.add_thread(&Target::of(wt)?, wt, &diff_range, new)
+        let mut store = Store::open()?;
+        let id = store.add_thread(&Target::of(wt)?, wt, &diff_range, new)?;
+        if let Some(source) = github {
+            store.set_github_source(id, &source)?;
+        }
+        Ok(id)
     })
     .await
 }
 
 #[tauri::command]
-pub async fn add_general_thread(path: String, body: String, images: Vec<ImageUpload>) -> Result<i64> {
+pub async fn add_general_thread(path: String, body: String, images: Vec<ImageUpload>, github: Option<GithubSource>) -> Result<i64> {
     blocking(move || {
         let images = decode_images(images)?;
-        Store::open()?.add_general_thread(&Target::of(Path::new(&path))?, By::REVIEWER, &body, &images)
+        let mut store = Store::open()?;
+        let id = store.add_general_thread(&Target::of(Path::new(&path))?, By::REVIEWER, &body, &images)?;
+        if let Some(source) = github {
+            store.set_github_source(id, &source)?;
+        }
+        Ok(id)
     })
     .await
 }

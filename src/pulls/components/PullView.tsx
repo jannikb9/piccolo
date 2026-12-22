@@ -159,7 +159,7 @@ export function PullView({
         ) : !pull ? (
           <DetailSkeleton />
         ) : (
-          <RequestChangesProvider repo={local.repo} worktree={local.worktree}>
+          <RequestChangesProvider repo={local.repo} worktree={local.worktree} pull={pull.id}>
             <Detail
               pull={pull}
               since={since}

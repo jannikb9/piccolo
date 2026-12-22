@@ -57,7 +57,7 @@ pub async fn pull_requests(repo: String, branches: Vec<String>) -> Result<HashMa
     .await
 }
 
-fn find(repo: &Path, branches: &[String]) -> Result<HashMap<String, PullRequest>> {
+pub(crate) fn find(repo: &Path, branches: &[String]) -> Result<HashMap<String, PullRequest>> {
     if branches.is_empty() {
         return Ok(HashMap::new());
     }

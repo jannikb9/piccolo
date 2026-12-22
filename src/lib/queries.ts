@@ -3,7 +3,7 @@ import { useEffect, useMemo } from "react";
 import { useStore } from "../store";
 import type { DraftImage } from "./images";
 import { toUpload } from "./images";
-import type { AgentSession, ReviewRequest, SessionActivity, Commit, DiffOptions, DiffScope, GeneralThread, LineRange, LocalPull, PullRequest, Repo, ScopeMode, Thread, Worktree } from "../types";
+import type { AgentSession, ReviewRequest, SessionActivity, Commit, DiffOptions, DiffScope, GeneralThread, GithubSource, LineRange, LocalPull, PullRequest, Repo, ScopeMode, Thread, Worktree } from "../types";
 import {
   api,
   confirmAction,
@@ -485,18 +485,19 @@ export const useAddGeneralThread = (worktree: Worktree) =>
 
 /**
  * A comment from GitHub added to the branch's review, so Request changes sends it to an agent:
- * on its lines where the branch's diff still has them (`at`), else on the branch as a whole.
+ * on its lines where the branch's diff still has them (`at`), else on the branch as a whole. The
+ * agent answers it on GitHub, too (`github`).
  */
 export function useAddGithubComment(worktree: Worktree, base: string | null) {
-  return useCommentMutation(async ({ body, at }: { body: string; at: { file: string; range: LineRange } | null }) => {
+  return useCommentMutation(async ({ body, at, github }: { body: string; at: { file: string; range: LineRange } | null; github: GithubSource }) => {
     if (at) {
       try {
-        return await api.addThread({ path: worktree.path, base, scope: "all", file: at.file, oldFile: null, range: at.range, body, images: [] });
+        return await api.addThread({ path: worktree.path, base, scope: "all", file: at.file, oldFile: null, range: at.range, body, images: [], github });
       } catch {
         // The lines aren't in the diff any more: about the branch, then.
       }
     }
-    return api.addGeneralThread(worktree.path, body, []);
+    return api.addGeneralThread(worktree.path, body, [], github);
   });
 }
 

@@ -1,9 +1,12 @@
-//! The `piccolo` command: lets an agent read, answer and write review comments from its worktree.
+//! The `piccolo` command: lets an agent open pull requests, and read, answer and write review comments on them.
 //! It's the app binary itself, run with a subcommand (the app links it onto the PATH).
 
-use crate::comments::{self, Author, By, ExcerptRow, LineRange, NewThread, Side, Store, Target, Thread};
+use crate::comments::{self, Author, By, ExcerptRow, GithubSource, LineRange, NewThread, Side, Store, Target, Thread};
 use crate::git::{self, DiffOptions, DiffRange, LineKind, Result, Scope};
+use crate::github;
 use crate::local_pulls::LocalPull;
+use crate::links;
+use crate::pulls;
 use crate::repos;
 use crate::requests::Kind;
 use crate::sessions::{shell_quote, Caller};
@@ -27,7 +30,9 @@ Usage:
   piccolo comments [<id>...] [--all] [--json]
                                      Open comments on this branch (--all includes resolved ones),
                                      or only the ones whose ids are given
-  piccolo reply <id> <message>       Reply to a comment
+  piccolo reply [--github] <id> <message>
+                                     Reply to a comment (--github: one that came from GitHub is
+                                     answered there, too, from the developer's account)
   piccolo thumbs-up <id>             Give the reviewer's latest message in a comment a thumbs up:
                                      you agree and have nothing to add
   piccolo comment <file>:<line>[-<end>] [--removed] <message>
@@ -35,40 +40,49 @@ Usage:
                                      branch removed, numbered as in the base version)
   piccolo comment --general <message>
                                      Comment on the branch as a whole, not on particular lines
-  piccolo done [--request <id>] [--implement]
-                                     Say you've finished reviewing the branch (--implement:
+  piccolo done [--implement]         Say you've finished reviewing the branch (--implement:
                                      addressing comments on it)
   piccolo resolve <id>               Mark a comment resolved
   piccolo reopen <id>                Reopen a resolved comment
-  piccolo guide [--request <id>]     How to review this branch as an agent (--request: what
-                                     Piccolo asked you for, which you take on)
+  piccolo guide                      How to review this branch as an agent
+  piccolo guide --request <id>       How to do what Piccolo asked you for, which you take on
   piccolo guide --implement [<id>...]
                                      How to address the open comments on this branch (or only
                                      the ones whose ids are given)
 
-Every command works on the worktree in the current folder, or the one `-C <worktree>` names: a
-path, or a branch or worktree folder name in a repository Piccolo knows. File paths are then
-relative to that worktree.
+Commands work on the pull request of the branch checked out in the current folder. From elsewhere,
+`--pr <pull request>` names it by its branch, its link on GitHub, or its number there (in its
+repository), and `--request <id>` is the one Piccolo asked you about; file paths are then relative
+to its worktree. Comment ids are enough by themselves.
 
 A message of `-` (or none) is read from stdin. `--as <name>` signs a reply, comment or review with
 the agent's name (e.g. codex); without it, PICCOLO_AUTHOR is used, or `claude` inside Claude Code
 and `codex` inside Codex. Agents other than those set PICCOLO_SESSION to a name for their session,
 so Piccolo can tell what it has seen and send it comments.
 
-Comments are shown in Piccolo and belong to the branch checked out in the current folder.";
+Comments are shown in Piccolo, on the branch's pull request.";
 
 /// Runs the command line if the process was started with a subcommand; returns its exit code.
 pub fn run_if_command() -> Option<i32> {
-    let (worktree, args) = take_worktree_option(std::env::args().skip(1).collect());
+    let args = std::env::args().skip(1).collect();
+    let (on, args) = match On::take(args) {
+        Ok(taken) => taken,
+        Err(e) => {
+            eprintln!("piccolo: {e}");
+            return Some(1);
+        }
+    };
     let command = args.first().map(String::as_str).unwrap_or_default();
     if !matches!(command, "pr" | "comments" | "reply" | "thumbs-up" | "comment" | "done" | "resolve" | "reopen" | "guide" | "help" | "--help" | "-h") {
-        // `-C` only belongs to the command line; without a command it's the app being launched.
-        worktree.as_ref()?;
+        // Those options only belong to the command line; without a command it's the app being launched.
+        if on == On::Here && !is_short_option(command) {
+            return None;
+        }
         eprintln!("piccolo: missing command\n\n{HELP}");
         return Some(1);
     }
     let caller = Caller::from_env();
-    let result = Folder::resolve(worktree.as_deref()).and_then(|folder| {
+    let result = Folder::resolve(on, command, &args[1..]).and_then(|folder| {
         note_session(&folder, caller.as_ref());
         run(command, &args[1..], &folder, caller.as_ref())
     });
@@ -91,70 +105,183 @@ fn note_session(folder: &Folder, caller: Option<&Caller>) {
     }
 }
 
-/// Removes `-C <worktree>` from anywhere in the arguments.
-fn take_worktree_option(args: Vec<String>) -> (Option<String>, Vec<String>) {
-    let mut worktree = None;
-    let mut rest = Vec::new();
-    let mut iter = args.into_iter();
-    while let Some(arg) = iter.next() {
-        if arg == "-C" {
-            worktree = iter.next();
-        } else {
-            rest.push(arg);
-        }
-    }
-    (worktree, rest)
+/// What a command is about, as its options say.
+#[derive(Debug, Clone, PartialEq)]
+enum On {
+    /// The branch checked out in the current folder.
+    Here,
+    /// `--pr <branch, link or number>`
+    Pull(String),
+    /// `--request <id>`: the pull request Piccolo asked about.
+    Request(i64),
 }
 
-/// The folder a command works in: the current one, or the worktree `-C` names.
+impl On {
+    /// Removes `--pr <pull request>` and `--request <id>` from anywhere in the arguments.
+    fn take(args: Vec<String>) -> Result<(Self, Vec<String>)> {
+        let mut on = Self::Here;
+        let mut rest = Vec::new();
+        let mut iter = args.into_iter();
+        while let Some(arg) = iter.next() {
+            if arg != "--pr" && arg != "--request" {
+                rest.push(arg);
+                continue;
+            }
+            let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
+            if on != Self::Here {
+                return Err("give one --pr or --request".into());
+            }
+            on = if arg == "--pr" { Self::Pull(value) } else { Self::Request(request_id(&value)?) };
+        }
+        Ok((on, rest))
+    }
+}
+
+/// The folder a command works in: the current one, or the worktree of the pull request it names.
 struct Folder {
     path: PathBuf,
-    /// Named with `-C`, so commands suggested to the agent name it too.
-    explicit: bool,
+    on: On,
 }
 
 impl Folder {
-    fn resolve(worktree: Option<&str>) -> Result<Self> {
+    fn resolve(on: On, command: &str, args: &[String]) -> Result<Self> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        match worktree {
-            None => Ok(Self { path: cwd, explicit: false }),
-            Some(name) => Ok(Self { path: find_worktree(&cwd, name, &repos::known_paths(&repos::saved_paths()))?, explicit: true }),
-        }
+        let path = match &on {
+            On::Pull(name) => find_pull(&cwd, name)?,
+            On::Request(id) => checkout(&Store::open()?.request_target(*id)?)?,
+            On::Here => match commented_target(command, args) {
+                // Answering a comment needs no checkout, reading the code it's on does.
+                Some(target) if matches!(command, "comments" | "guide") => checkout(&target)?,
+                Some(target) => checkout(&target).unwrap_or(cwd),
+                None => cwd,
+            },
+        };
+        Ok(Self { path, on })
     }
 
     fn target(&self) -> Result<Target> {
-        Target::of(&self.path).map_err(|_| format!("{} isn't inside a git repository", self.path.display()))
+        Target::of(&self.path).map_err(|_| {
+            format!("{} isn't inside a git repository; name the pull request with --pr <branch or link>", self.path.display())
+        })
     }
 
-    /// How a suggested `piccolo` command names this folder: ` -C <worktree>`, or nothing.
-    fn option(&self, target: &Target) -> String {
-        if self.explicit { format!(" -C {}", shell_quote(&target.worktree)) } else { String::new() }
+    fn request(&self) -> Option<i64> {
+        if let On::Request(id) = self.on { Some(id) } else { None }
+    }
+
+    /// How a suggested `piccolo` command names this pull request, or nothing in its own folder.
+    fn option(&self) -> String {
+        match &self.on {
+            On::Here => String::new(),
+            On::Pull(name) => format!(" --pr {}", shell_quote(name)),
+            On::Request(id) => format!(" --request {id}"),
+        }
     }
 }
 
-/// `name` as a folder (relative to `cwd`, or absolute), else the worktree of one of `repos` whose
-/// branch or folder is called `name`.
-fn find_worktree(cwd: &Path, name: &str, repos: &[String]) -> Result<PathBuf> {
-    let folder = cwd.join(name);
-    if folder.is_dir() {
-        return Ok(folder);
+/// The branch of the first comment whose id is given to `command`, if it takes ids.
+fn commented_target(command: &str, args: &[String]) -> Option<Target> {
+    if !matches!(command, "comments" | "guide" | "reply" | "thumbs-up" | "resolve" | "reopen") {
+        return None;
     }
-    let mut found: Vec<String> = Vec::new();
-    for repo in repos {
-        for entry in git::list_worktrees(Path::new(repo)).unwrap_or_default() {
-            let folder_name = Path::new(&entry.path).file_name().map(|n| n.to_string_lossy().into_owned());
-            if !entry.bare && (entry.branch.as_deref() == Some(name) || folder_name.as_deref() == Some(name)) {
-                found.push(entry.path);
-            }
-        }
+    let args = Args::parse(args, &["--as", "--all", "--json", "--implement", "--github"]).ok()?;
+    let count = if matches!(command, "comments" | "guide") { args.positional.len() } else { 1 };
+    let ids = args.positional.iter().take(count).filter_map(|id| thread_id(std::slice::from_ref(id)).ok());
+    let store = Store::open().ok()?;
+    ids.into_iter().find_map(|id| store.thread_target(id).ok())
+}
+
+/// The worktree that has `target`'s branch now: the one it had, or another it's checked out in since.
+fn checkout(target: &Target) -> Result<PathBuf> {
+    let worktree = PathBuf::from(&target.worktree);
+    let Some(branch) = target.branch.as_deref() else {
+        return if worktree.is_dir() { Ok(worktree) } else { Err(format!("the worktree {} is gone", target.worktree)) };
+    };
+    let mut found = worktrees_on(&target.repo, branch);
+    let at = found.iter().position(|path| *path == worktree).unwrap_or(0);
+    if found.is_empty() {
+        return Err(format!("{branch} isn't checked out in a worktree of {}; check it out first", target.repo));
     }
+    Ok(found.swap_remove(at))
+}
+
+/// The worktrees of the repository at `repo` that have `branch` checked out.
+fn worktrees_on(repo: &str, branch: &str) -> Vec<PathBuf> {
+    let entries = git::list_worktrees(Path::new(repo)).unwrap_or_default();
+    entries.into_iter().filter(|e| !e.bare && !e.prunable && e.branch.as_deref() == Some(branch)).map(|e| e.path.into()).collect()
+}
+
+/// The worktree of the pull request `name`: its link on GitHub, its number there in the current
+/// folder's repository, or its branch, there or else in another repository Piccolo knows.
+fn find_pull(cwd: &Path, name: &str) -> Result<PathBuf> {
+    let here = Target::of(cwd).ok().map(|t| t.repo);
+    let known = || repos::known_paths(&repos::saved_paths());
+    let number = name.trim_start_matches('#').parse::<u64>().ok();
+    if let Some(link) = links::parse_pull_url(name) {
+        let paths: Vec<String> = here.into_iter().chain(known()).collect();
+        let (repo, _) = links::find_known_repo(&paths, &link.slug())?.ok_or_else(|| format!("Piccolo doesn't know a repository for {}", link.slug()))?;
+        let branch = links::pull_head(Path::new(&repo), &link.slug(), link.number)?.branch(link.number);
+        return worktree_of(&repo, &branch);
+    }
+    if let Some(number) = number {
+        let repo = here.ok_or("a pull request's number only says which one in its repository; give its link or its branch")?;
+        let slug = links::repo_slug(Path::new(&repo)).ok_or_else(|| format!("{repo} has no GitHub remote; name the pull request by its branch"))?;
+        let branch = links::pull_head(Path::new(&repo), &slug, number)?.branch(number);
+        return worktree_of(&repo, &branch);
+    }
+    find_branch(here.as_deref(), &known(), name)
+}
+
+fn worktree_of(repo: &str, branch: &str) -> Result<PathBuf> {
+    checkout(&Target { repo: repo.into(), branch: Some(branch.into()), worktree: String::new() })
+}
+
+/// The worktree on `branch` in the repository `here`, else in one of `repos`.
+fn find_branch(here: Option<&str>, repos: &[String], branch: &str) -> Result<PathBuf> {
+    if let Some(path) = here.and_then(|repo| worktrees_on(repo, branch).into_iter().next()) {
+        return Ok(path);
+    }
+    let mut found: Vec<PathBuf> = repos.iter().flat_map(|repo| worktrees_on(repo, branch)).collect();
+    found.sort();
     found.dedup();
     match found.len() {
-        1 => Ok(PathBuf::from(found.remove(0))),
-        0 => Err(format!(
-            "no folder or worktree called {name}: it isn't a path, nor a branch in a repository added to Piccolo"
-        )),
-        _ => Err(format!("{name} is in several repositories; pass one of these paths with -C:\n  {}", found.join("\n  "))),
+        1 => Ok(found.remove(0)),
+        0 => Err(format!("no pull request {branch}: it isn't a branch checked out in a repository Piccolo knows, nor a link to a pull request on GitHub")),
+        _ => Err(format!("{branch} is a branch in several repositories; run this in the one you mean")),
+    }
+}
+
+/// Reviews are of pull requests: without one, nobody would see the comments. When GitHub can't be
+/// asked, the branch gets the benefit of the doubt.
+fn need_pull(store: &Store, target: &Target) -> Result<()> {
+    let Some(branch) = target.branch.as_deref() else {
+        return Err(format!("{} has no pull request: check out a branch first", target.label()));
+    };
+    // Pull requests from forks are checked out as `pr/<number>` (links.rs).
+    let fork = branch.strip_prefix("pr/").is_some_and(|n| n.parse::<u64>().is_ok());
+    if fork || store.local_pull(target)?.is_some() {
+        return Ok(());
+    }
+    let repo = Path::new(&target.repo);
+    if links::repo_slug(repo).is_none() {
+        return Err(no_pull(target));
+    }
+    match pulls::find(repo, &[branch.to_string()]) {
+        Ok(found) if found.is_empty() => Err(no_pull(target)),
+        _ => Ok(()),
+    }
+}
+
+fn no_pull(target: &Target) -> String {
+    format!("{} has no pull request yet; open one from its worktree with `piccolo pr create --title <title> <description>`", target.label())
+}
+
+/// The comments `ids` name have to be on `target`'s branch; ones deleted since are passed over.
+fn same_pull(store: &Store, target: &Target, ids: &[i64]) -> Result<()> {
+    let on = store.threads(target, true)?;
+    match ids.iter().find(|id| !on.iter().any(|t| t.id == **id) && store.thread(**id).is_ok()) {
+        Some(id) => Err(format!("#{id} isn't on {}; ask for the comments of one pull request at a time", target.label())),
+        None => Ok(()),
     }
 }
 
@@ -168,12 +295,19 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
             list(folder, &only, args.has("--all"), args.has("--json"), session)
         }
         "reply" => {
-            let args = Args::parse(args, &["--as"])?;
+            let args = Args::parse(args, &["--as", "--github"])?;
             let id = thread_id(&args.positional)?;
             let body = message(&args.positional[1..])?;
             let name = agent_name(args.value("--as"))?;
-            Store::open()?.reply(id, By { author: Author::Agent, name: name.as_deref(), session }, &body, &[])?;
-            println!("Replied to #{id}.");
+            let by = By { author: Author::Agent, name: name.as_deref(), session };
+            let mut store = Store::open()?;
+            if args.has("--github") {
+                reply_on_github(&mut store, id, by, &body, github::reply)?;
+                println!("Replied to #{id}, on GitHub too.");
+            } else {
+                store.reply(id, by, &body, &[])?;
+                println!("Replied to #{id}.");
+            }
             Ok(())
         }
         "thumbs-up" => {
@@ -194,26 +328,33 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
                 }
                 let body = message(&args.positional)?;
                 let target = folder.target()?;
-                let id = Store::open()?.add_general_thread(&target, by, &body, &[])?;
+                let mut store = Store::open()?;
+                if folder.request().is_none() {
+                    need_pull(&store, &target)?;
+                }
+                let id = store.add_general_thread(&target, by, &body, &[])?;
                 println!("Commented on {} (#{id}).", target.label());
                 return Ok(());
             }
             let location = args.positional.first().ok_or_else(|| format!("missing <file>:<line>\n\n{HELP}"))?;
             let body = message(&args.positional[1..])?;
             let side = if args.has("--removed") { Side::Deletions } else { Side::Additions };
-            println!("{}", add_comment(&mut Store::open()?, &folder.path, location, side, &body, by)?);
+            let mut store = Store::open()?;
+            if folder.request().is_none() {
+                need_pull(&store, &folder.target()?)?;
+            }
+            println!("{}", add_comment(&mut store, &folder.path, location, side, &body, by)?);
             Ok(())
         }
         "done" => {
-            let args = Args::parse(args, &["--as", "--request", "--implement"])?;
+            let args = Args::parse(args, &["--as", "--implement"])?;
             if !args.positional.is_empty() {
                 return Err("`done` takes no message: post anything left to say as a comment first".into());
             }
             let name = agent_name(args.value("--as"))?.ok_or("say who you are: --as <your name>")?;
-            let request = args.value("--request").map(|id| request_id(&id)).transpose()?;
             let kind = if args.has("--implement") { Kind::Implement } else { Kind::Review };
             let target = folder.target()?;
-            let done = Store::open()?.finish_request(&target, kind, &name, session, request)?;
+            let done = Store::open()?.finish_request(&target, kind, &name, session, folder.request())?;
             let count = |one: &str, many: &str| match done.comments {
                 0 => format!("no {many}"),
                 1 => format!("1 {one}"),
@@ -232,27 +373,33 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
             Ok(())
         }
         "guide" => {
-            let args = Args::parse(args, &["--request", "--implement"])?;
+            let args = Args::parse(args, &["--implement"])?;
             let target = folder.target()?;
-            let via = folder.option(&target);
+            let via = folder.option();
             let store = Store::open()?;
             let base = store.review_base(&target);
-            match args.value("--request") {
-                Some(id) => {
-                    let request = store.start_request(&target, request_id(&id)?, caller)?;
-                    if request.kind == Kind::Implement {
-                        print!("{}", implement_guide(&target, &via, &request.threads, Some(request.id)));
-                        return Ok(());
-                    }
-                    let previous = store.previous_review(&target, &request.agent, request.session_id.as_deref(), request.id)?;
-                    let review = Review { id: request.id, since: previous.and_then(|p| p.head) };
-                    print!("{}", guide(&target, base.as_deref(), &via, Some(&review))?);
+            if let Some(id) = folder.request() {
+                let request = store.start_request(&target, id, caller)?;
+                if request.kind == Kind::Implement {
+                    let github = from_github(&store.threads(&target, false)?, &request.threads);
+                    print!("{}", implement_guide(&target, &via, &request.threads, &github));
+                    return Ok(());
                 }
-                None if args.has("--implement") => {
-                    let only = args.positional.iter().map(|id| thread_id(std::slice::from_ref(id))).collect::<Result<Vec<_>>>()?;
-                    print!("{}", implement_guide(&target, &via, &only, None));
+                let previous = store.previous_review(&target, &request.agent, request.session_id.as_deref(), request.id)?;
+                print!("{}", guide(&target, base.as_deref(), &via, previous.and_then(|p| p.head).as_deref())?);
+                return Ok(());
+            }
+            if args.has("--implement") {
+                let only = args.positional.iter().map(|id| thread_id(std::slice::from_ref(id))).collect::<Result<Vec<_>>>()?;
+                if only.is_empty() {
+                    need_pull(&store, &target)?;
                 }
-                None => print!("{}", guide(&target, base.as_deref(), &via, None)?),
+                same_pull(&store, &target, &only)?;
+                let github = from_github(&store.threads(&target, false)?, &only);
+                print!("{}", implement_guide(&target, &via, &only, &github));
+            } else {
+                need_pull(&store, &target)?;
+                print!("{}", guide(&target, base.as_deref(), &via, None)?);
             }
             Ok(())
         }
@@ -263,16 +410,34 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
     }
 }
 
+/// Answers thread `id` on GitHub with `post`, then in Piccolo, so nothing is recorded as said when
+/// GitHub didn't take it.
+fn reply_on_github(store: &mut Store, id: i64, by: By, body: &str, post: impl Fn(&GithubSource, &str) -> Result<()>) -> Result<()> {
+    let source = store.thread(id)?.github.ok_or_else(|| format!("#{id} didn't come from GitHub; reply without --github"))?;
+    let body = body.trim();
+    if body.is_empty() {
+        return Err("A reply can't be empty".into());
+    }
+    post(&source, body).map_err(|e| format!("couldn't reply on GitHub, so nothing was posted: {e}"))?;
+    store.reply(id, by, body, &[]).map_err(|e| format!("replied on GitHub, but not in Piccolo (reply again without --github): {e}"))
+}
+
+/// The ids of `threads` that came from GitHub, among `only` (all of them when empty).
+fn from_github(threads: &[Thread], only: &[i64]) -> Vec<i64> {
+    threads.iter().filter(|t| t.github.is_some() && (only.is_empty() || only.contains(&t.id))).map(|t| t.id).collect()
+}
+
+fn hashes(ids: &[i64]) -> String {
+    ids.iter().map(|id| format!("#{id}")).collect::<Vec<_>>().join(", ")
+}
+
 /// `piccolo pr <create|edit|view|close>`: the local pull request of the folder's branch.
 fn pull_request(args: &[String], folder: &Folder) -> Result<()> {
     let (sub, rest) = args.split_first().ok_or_else(|| format!("missing pr command: create, edit, view or close\n\n{HELP}"))?;
     let target = folder.target()?;
     let store = Store::open()?;
     let existing = || -> Result<LocalPull> {
-        store.local_pull(&target)?.ok_or_else(|| {
-            let via = folder.option(&target);
-            format!("{} has no pull request yet; open one with `piccolo{via} pr create --title <title> <description>`", target.label())
-        })
+        store.local_pull(&target)?.ok_or_else(|| format!("{} has no local pull request; open one with `piccolo pr create{} --title <title> <description>`", target.label(), folder.option()))
     };
     // A description is only read from stdin when asked for with `-`: waiting on a terminal would hang.
     let description = |words: &[String]| -> Result<Option<String>> {
@@ -328,7 +493,7 @@ fn pull_request(args: &[String], folder: &Folder) -> Result<()> {
 }
 
 /// Options that take a value.
-const VALUED: &[&str] = &["--as", "--request", "--title"];
+const VALUED: &[&str] = &["--as", "--title"];
 
 /// A command's arguments: the options it takes, and the rest in order.
 struct Args {
@@ -343,6 +508,9 @@ impl Args {
         let mut parsed = Self { positional: Vec::new(), flags: Vec::new(), values: HashMap::new() };
         let mut iter = args.iter();
         while let Some(arg) = iter.next() {
+            if is_short_option(arg) {
+                return Err(format!("unknown option {arg}\n\n{HELP}"));
+            }
             if arg.starts_with("--") && arg.len() > 2 {
                 if !allowed.contains(&arg.as_str()) {
                     return Err(format!("unknown option {arg}\n\n{HELP}"));
@@ -367,6 +535,11 @@ impl Args {
     fn value(&self, option: &str) -> Option<String> {
         self.values.get(option).cloned()
     }
+}
+
+/// `-x`: `piccolo` has none, so one isn't taken for text to post.
+fn is_short_option(arg: &str) -> bool {
+    matches!(arg.as_bytes(), [b'-', letter] if letter.is_ascii_alphabetic())
 }
 
 fn request_id(arg: &str) -> Result<i64> {
@@ -421,6 +594,7 @@ fn author_label(author: Author, name: Option<&str>) -> String {
 fn list(folder: &Folder, only: &[i64], include_resolved: bool, json: bool, session: Option<&str>) -> Result<()> {
     let target = folder.target()?;
     let store = Store::open()?;
+    same_pull(&store, &target, only)?;
     let mut threads = store.threads(&target, include_resolved || !only.is_empty())?;
     if !only.is_empty() {
         threads.retain(|t| only.contains(&t.id));
@@ -432,7 +606,7 @@ fn list(folder: &Folder, only: &[i64], include_resolved: bool, json: bool, sessi
     if json {
         println!("{}", serde_json::to_string_pretty(&threads).map_err(|e| e.to_string())?);
     } else {
-        print!("{}", format_threads(&target, &threads, include_resolved, &folder.option(&target)));
+        print!("{}", format_threads(&target, &threads, include_resolved));
     }
     Ok(())
 }
@@ -505,16 +679,10 @@ fn worktree_path(wt: &Path, cwd: &Path, file: &str) -> Result<String> {
     Ok(parts.join("/"))
 }
 
-/// A review Piccolo asked for, as the guide mentions it.
-struct Review {
-    id: i64,
-    /// The commit the agent's previous review of the branch was asked at.
-    since: Option<String>,
-}
-
 /// Instructions for an agent reviewing the branch, with this branch's base and commands filled in.
-/// `via` is how suggested commands name the worktree (` -C <worktree>`), or empty in it.
-fn guide(target: &Target, base: Option<&str>, via: &str, review: Option<&Review>) -> Result<String> {
+/// `via` is how suggested commands name the pull request (` --request 7`), or empty in its folder;
+/// `since` the commit the agent's previous review of the branch was asked at.
+fn guide(target: &Target, base: Option<&str>, via: &str, since: Option<&str>) -> Result<String> {
     let wt = Path::new(&target.worktree);
     let git = if via.is_empty() { "git".to_string() } else { format!("git -C {}", shell_quote(&target.worktree)) };
     let relative_to = if via.is_empty() { "the current folder" } else { "the worktree" };
@@ -529,14 +697,13 @@ fn guide(target: &Target, base: Option<&str>, via: &str, review: Option<&Review>
         }
         None => ("with no base branch found, so only its uncommitted changes".to_string(), format!("{git} diff HEAD")),
     };
-    let again = match review.and_then(|r| r.since.as_deref()) {
+    let again = match since {
         Some(since) => format!(
             "\n\nYou reviewed this branch before, when it was at {}. `{git} diff {since}` shows what changed since then: look there first, and check whether the comments you left were addressed.",
             &since[..since.len().min(10)]
         ),
         None => String::new(),
     };
-    let request = review.map(|r| format!(" --request {}", r.id)).unwrap_or_default();
     Ok(format!(
         "\
 # Reviewing {branch}
@@ -544,18 +711,18 @@ fn guide(target: &Target, base: Option<&str>, via: &str, review: Option<&Review>
 You're reviewing the changes on {branch} in {worktree}, {compared}. Your comments appear in Piccolo next to the diff as you post them, where the developer reads them and other agents pick them up. Don't change any files: review only.{again}
 
 1. See what changed: `{diff}` shows everything, uncommitted work included, and `{git} status --short` lists new files as untracked (??); read those whole. Read the surrounding code where the diff alone doesn't tell you enough.
-2. Read what's been said already: `piccolo{via} comments --all`. The Reviewer's comments are the developer's own review; other agents' are marked with their name. Don't raise a point again, whether it's open, resolved or dismissed (the developer decided that one needs no action). Join the open threads where you have something to give, and leave the rest alone:
-   - A question you can answer from the code: `piccolo{via} reply --as <your name> <id> \"...\"` with the answer and where you found it.
-   - A point you agree with and have nothing to add: `piccolo{via} thumbs-up --as <your name> <id>`, instead of a reply that only says so.
+2. Read what's been said already: `piccolo comments{via} --all`. The Reviewer's comments are the developer's own review; other agents' are marked with their name. Don't raise a point again, whether it's open, resolved or dismissed (the developer decided that one needs no action). Join the open threads where you have something to give, and leave the rest alone:
+   - A question you can answer from the code: `piccolo reply --as <your name> <id> \"...\"` with the answer and where you found it.
+   - A point you agree with and have nothing to add: `piccolo thumbs-up --as <your name> <id>`, instead of a reply that only says so.
    - A point you agree with and can add to, or disagree with: reply with what you found, and why. Check the claim against the code before taking a side, and say so when it holds only partly.
 3. Comment on the lines each issue is about. Paths are relative to {relative_to}, and line numbers are those of the file as it is now:
-   - `piccolo{via} comment --as <your name> <file>:<line> \"...\"`
-   - `piccolo{via} comment --as <your name> <file>:<start>-<end> \"...\"`
-   - `piccolo{via} comment --as <your name> --removed <file>:<line> \"...\"` for lines the branch removed, numbered as in the old version
-   - `piccolo{via} comment --as <your name> --general \"...\"` for a point about the change as a whole rather than particular lines: the approach, something missing, how the parts fit together
+   - `piccolo comment{via} --as <your name> <file>:<line> \"...\"`
+   - `piccolo comment{via} --as <your name> <file>:<start>-<end> \"...\"`
+   - `piccolo comment{via} --as <your name> --removed <file>:<line> \"...\"` for lines the branch removed, numbered as in the old version
+   - `piccolo comment{via} --as <your name> --general \"...\"` for a point about the change as a whole rather than particular lines: the approach, something missing, how the parts fit together
    For a long message, pass `-` instead and write it to stdin.
 4. What's worth a comment: bugs, missed cases, risky or surprising behaviour, unclear names or structure, tests that don't check what they claim. One issue per comment: say what's wrong and why, and suggest a fix. No praise, and no nits a formatter or linter would catch.
-5. When you've finished, run `piccolo{via} done --as <your name>{request}`. It tells the developer you're done, so run it once, at the end, even when you found nothing to comment on. Don't post a summary that repeats your comments.
+5. When you've finished, run `piccolo done{via} --as <your name>`. It tells the developer you're done, so run it once, at the end, even when you found nothing to comment on. Don't post a summary that repeats your comments.
 6. Finish with one line in the chat: how many comments you left, which threads you joined, and the most important point.
 
 Sign everything with `--as` and your name (e.g. `--as codex`), so the developer sees who wrote what.
@@ -565,21 +732,27 @@ Sign everything with `--as` and your name (e.g. `--as codex`), so the developer 
 }
 
 /// Instructions for an agent addressing comments on the branch: `threads` (every open one when
-/// empty), for request `request` when Piccolo asked for it. `via` is how suggested commands name
-/// the worktree (` -C <worktree>`), or empty in it.
-fn implement_guide(target: &Target, via: &str, threads: &[i64], request: Option<i64>) -> String {
+/// empty), of which `github` came from GitHub. `via` is how suggested commands name the pull
+/// request (` --request 7`), or empty in its folder.
+fn implement_guide(target: &Target, via: &str, threads: &[i64], github: &[i64]) -> String {
     let branch = target.label();
     let ids: String = threads.iter().map(|id| format!(" {id}")).collect();
     let which = if threads.is_empty() {
         "the open review comments".to_string()
     } else {
-        let hashes: Vec<String> = threads.iter().map(|id| format!("#{id}")).collect();
-        format!("review comments {}", hashes.join(", "))
+        format!("review comments {}", hashes(threads))
     };
-    let files = if via.is_empty() { "the current folder" } else { "that worktree" };
-    let done = match request {
-        Some(id) => format!(" --request {id}"),
-        None => " --implement".to_string(),
+    let files = if via.is_empty() { "the current folder".to_string() } else { format!("the worktree {}", target.worktree) };
+    // Comment ids are enough; a request also says what's finished.
+    let list = if ids.is_empty() { via } else { &ids };
+    let done = if via.starts_with(" --request") { "" } else { " --implement" };
+    let on_github = if github.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\n   - From GitHub: {}. Answer these there, too: `piccolo reply --github --as <your name> <id> \"...\"` posts your reply on the pull request as well as in Piccolo, so don't post it any other way. It goes out from the developer's account and the whole team can read it: say what you changed, or why nothing needs to change, and don't say it's pushed unless it is. Questions for the reviewer go without `--github`.",
+            hashes(github)
+        )
     };
     format!(
         "\
@@ -587,10 +760,10 @@ fn implement_guide(target: &Target, via: &str, threads: &[i64], request: Option<
 
 The reviewer asks you to address {which} on {branch} in {worktree}: change the code where they ask for it, and answer each comment. Comments signed by another agent (e.g. **Codex:**) are a second opinion, not the reviewer's request: apply them when they're right, otherwise reply why not.
 
-1. `piccolo{via} comments{ids}` lists them: the file, current line numbers and the code the reviewer saw (`>` marks the commented lines; \"Outdated\" means the code has changed since). A comment can include screenshots, listed as `Attached image (WxH): <path>`: open each one before acting, since the comment may only make sense with it. A general comment has no file or lines: it's about the branch as a whole.
+1. `piccolo comments{list}` lists them: the file, current line numbers and the code the reviewer saw (`>` marks the commented lines; \"Outdated\" means the code has changed since). A comment can include screenshots, listed as `Attached image (WxH): <path>`: open each one before acting, since the comment may only make sense with it. A general comment has no file or lines: it's about the branch as a whole.
 2. Apply what each comment asks for, in the files in {files}. If you disagree or it's unclear, leave the code alone and ask in your reply.
-3. Reply to every comment: `piccolo{via} reply --as <your name> <id> \"<what you changed, or your question>\"`. Keep it short and concrete. Don't resolve comments: the reviewer does that after checking.
-4. When you've finished, run `piccolo{via} done --as <your name>{done}`. It tells the reviewer you're done, so run it once, at the end, also when there was nothing to change.
+3. Reply to every comment: `piccolo reply --as <your name> <id> \"<what you changed, or your question>\"`. Keep it short and concrete. Don't resolve comments: the reviewer does that after checking.{on_github}
+4. When you've finished, run `piccolo done{via} --as <your name>{done}`. It tells the reviewer you're done, so run it once, at the end, also when there was nothing to change.
 5. Finish with one line in the chat, e.g. \"I applied all the changes and answered the comments\" (or \"…except #3, where I asked a question\").
 
 Sign everything with `--as` and your name (e.g. `--as codex`), so the reviewer sees who wrote what.
@@ -600,8 +773,7 @@ Sign everything with `--as` and your name (e.g. `--as codex`), so the reviewer s
 }
 
 /// Markdown for an agent: each thread with the code it's about, then how to answer.
-/// `via` is how the suggested reply command names the worktree (` -C <worktree>`), or empty.
-fn format_threads(target: &Target, threads: &[Thread], include_resolved: bool, via: &str) -> String {
+fn format_threads(target: &Target, threads: &[Thread], include_resolved: bool) -> String {
     let (branch, worktree) = (target.label(), &target.worktree);
     let what = if include_resolved { "review comments" } else { "open review comments" };
     if threads.is_empty() {
@@ -622,6 +794,9 @@ fn format_threads(target: &Target, threads: &[Thread], include_resolved: bool, v
             out.push_str(" (resolved)");
         }
         out.push('\n');
+        if let Some(source) = &thread.github {
+            out.push_str(&format!("From GitHub: {}\n", source.url));
+        }
         // General comments have no code to show.
         if !thread.excerpt.is_empty() {
             out.push('\n');
@@ -645,8 +820,12 @@ fn format_threads(target: &Target, threads: &[Thread], include_resolved: bool, v
         }
     }
     out.push_str(&format!(
-        "\n---\nAfter addressing a comment, reply with what you changed: `piccolo{via} reply <id> \"<message>\"`\n"
+        "\n---\nAfter addressing a comment, reply with what you changed: `piccolo reply <id> \"<message>\"`\n"
     ));
+    let github = from_github(threads, &[]);
+    if !github.is_empty() {
+        out.push_str(&format!("After addressing one from GitHub ({}), add `--github` to answer it there, too.\n", hashes(&github)));
+    }
     out
 }
 
@@ -728,7 +907,7 @@ mod tests {
     #[test]
     fn names_the_worktree() {
         let target = Target { repo: "/r".into(), branch: Some("feat/x".into()), worktree: "/wt/feat".into() };
-        assert_eq!(format_threads(&target, &[], false, ""), "No open review comments on feat/x in /wt/feat.\n");
+        assert_eq!(format_threads(&target, &[], false), "No open review comments on feat/x in /wt/feat.\n");
     }
 
     #[test]
@@ -786,7 +965,7 @@ mod tests {
         );
         let first = &threads[1].messages[0];
         assert_eq!((first.author, first.author_name.as_deref(), first.body.as_str()), (Author::Agent, Some("codex"), "Why?"));
-        let out = format_threads(&Target::of(&wt).unwrap(), &threads, false, "");
+        let out = format_threads(&Target::of(&wt).unwrap(), &threads, false);
         assert!(out.contains("**Codex:** Why?"), "{out}");
 
         // An agent's thumbs up on the reviewer's comment is listed under it.
@@ -794,7 +973,7 @@ mod tests {
         let mine = store.threads(&Target::of(&wt).unwrap(), false).unwrap().iter().find(|t| t.messages[0].author == Author::Reviewer).unwrap().id;
         store.agent_thumbs_up(mine, "claude").unwrap();
         let threads = store.threads(&Target::of(&wt).unwrap(), false).unwrap();
-        let out = format_threads(&Target::of(&wt).unwrap(), &threads, false, "");
+        let out = format_threads(&Target::of(&wt).unwrap(), &threads, false);
         assert!(out.contains("**Reviewer:** Is this needed?\nClaude gave this a thumbs up.\n"), "{out}");
 
         // Lines that aren't there, and paths outside the worktree.
@@ -817,12 +996,46 @@ mod tests {
         let id = store.add_general_thread(&target, codex, "The parser and the UI change belong in separate PRs.", &[]).unwrap();
 
         let threads = store.threads(&target, false).unwrap();
-        let out = format_threads(&target, &threads, false, "");
+        let out = format_threads(&target, &threads, false);
         let expected = format!(
             "\n## #{id} · General comment (on the branch as a whole)\n\n**Codex:** The parser and the UI change belong in separate PRs.\n\n## #"
         );
         assert!(out.contains(&expected), "{out}");
         assert!(out.contains("· a.txt:3\n\n```\n"), "{out}");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn answers_comments_from_github_there_first() {
+        use crate::comments::tests::fixture;
+
+        let (root, wt, mut store) = fixture("cli-github");
+        let target = Target::of(&wt).unwrap();
+        let mine = store.add_general_thread(&target, By::REVIEWER, "Split this", &[]).unwrap();
+        let bots = store.add_general_thread(&target, By::REVIEWER, "Robin commented on GitHub", &[]).unwrap();
+        let source = GithubSource { pull: "PR_1".into(), thread: None, url: "https://github.com/o/r/pull/1#c".into() };
+        store.set_github_source(bots, &source).unwrap();
+        let claude = By::agent(Some("claude"));
+
+        // GitHub refusing it, or a comment that isn't from there, leaves nothing behind.
+        assert!(reply_on_github(&mut store, bots, claude, "Fixed", |_, _| Err("offline".into())).unwrap_err().contains("offline"));
+        assert!(reply_on_github(&mut store, mine, claude, "Fixed", |_, _| panic!("posted")).unwrap_err().contains("didn't come from GitHub"));
+        assert!(reply_on_github(&mut store, bots, claude, " ", |_, _| panic!("posted")).is_err());
+        assert_eq!(store.thread(bots).unwrap().messages.len(), 1);
+
+        reply_on_github(&mut store, bots, claude, " Fixed\n", |to, body| {
+            assert_eq!((to, body), (&source, "Fixed"));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(store.thread(bots).unwrap().messages[1].body, "Fixed");
+
+        let threads = store.threads(&target, false).unwrap();
+        assert_eq!((from_github(&threads, &[]), from_github(&threads, &[mine])), (vec![bots], vec![]));
+        let out = format_threads(&target, &threads, false);
+        assert!(out.contains("From GitHub: https://github.com/o/r/pull/1#c\n"), "{out}");
+        assert!(out.contains(&format!("from GitHub (#{bots}), add `--github`")), "{out}");
 
         fs::remove_dir_all(&root).unwrap();
     }
@@ -844,60 +1057,88 @@ mod tests {
         assert!(in_worktree.contains("`piccolo reply --as <your name> <id>"), "{in_worktree}");
         assert!(!in_worktree.contains("reviewed this branch before"), "{in_worktree}");
 
-        // Named from elsewhere, every suggested command names the worktree.
-        let via = format!(" -C {}", shell_quote(&target.worktree));
-        let from_elsewhere = guide(&target, Some("main"), &via, None).unwrap();
-        assert!(from_elsewhere.contains(&format!("`piccolo{via} comment --as <your name> <file>:<line>")), "{from_elsewhere}");
-        assert!(from_elsewhere.contains(&format!("`git{via} status --short`")), "{from_elsewhere}");
-        assert!(from_elsewhere.contains("relative to the worktree"), "{from_elsewhere}");
-        assert!(from_elsewhere.contains(&format!("`piccolo{via} done --as <your name>`")), "{from_elsewhere}");
-        assert!(from_elsewhere.contains(&format!("`piccolo{via} thumbs-up --as <your name> <id>`")), "{from_elsewhere}");
-
-        // A requested review says how to finish it, and a second one where to look first.
-        let again = guide(&target, Some("main"), "", Some(&Review { id: 7, since: Some("0123456789abcdef".into()) })).unwrap();
-        assert!(again.contains("`piccolo done --as <your name> --request 7`"), "{again}");
-        assert!(again.contains("when it was at 0123456789. `git diff 0123456789abcdef` shows what changed"), "{again}");
+        // Asked for by Piccolo, the commands that need the pull request name the request, and git the worktree.
+        let asked = guide(&target, Some("main"), " --request 7", Some("0123456789abcdef")).unwrap();
+        let git = format!("git -C {}", shell_quote(&target.worktree));
+        for command in ["comment --request 7 --as <your name> <file>:<line>", "comments --request 7 --all`", "done --request 7 --as <your name>`", "reply --as <your name> <id>"] {
+            assert!(asked.contains(&format!("`piccolo {command}")), "{command}: {asked}");
+        }
+        assert!(asked.contains(&format!("`{git} status --short`")) && asked.contains("relative to the worktree"), "{asked}");
+        assert!(asked.contains(&format!("when it was at 0123456789. `{git} diff 0123456789abcdef` shows what changed")), "{asked}");
 
         // Addressing comments: the ones asked about, finished with the request; or all open ones.
-        let asked = implement_guide(&target, &via, &[3, 5], Some(8));
+        let asked = implement_guide(&target, " --request 8", &[3, 5], &[5]);
         assert!(asked.starts_with("# Addressing review comments on feat/x\n"), "{asked}");
         assert!(asked.contains("address review comments #3, #5 on feat/x"), "{asked}");
-        assert!(asked.contains(&format!("`piccolo{via} comments 3 5`")), "{asked}");
-        assert!(asked.contains(&format!("`piccolo{via} reply --as <your name> <id>")), "{asked}");
-        assert!(asked.contains(&format!("`piccolo{via} done --as <your name> --request 8`")), "{asked}");
-        let unasked = implement_guide(&target, "", &[], None);
+        assert!(asked.contains("`piccolo comments 3 5`") && asked.contains("`piccolo reply --as <your name> <id>"), "{asked}");
+        assert!(asked.contains("`piccolo done --request 8 --as <your name>`"), "{asked}");
+        assert!(asked.contains(&format!("in the worktree {}", target.worktree)), "{asked}");
+        assert!(asked.contains("From GitHub: #5. Answer these there, too: `piccolo reply --github --as <your name> <id>"), "{asked}");
+        let unasked = implement_guide(&target, "", &[], &[]);
         assert!(unasked.contains("address the open review comments") && unasked.contains("`piccolo comments` lists"), "{unasked}");
-        assert!(unasked.contains("`piccolo done --as <your name> --implement`"), "{unasked}");
+        assert!(unasked.contains("`piccolo done --as <your name> --implement`") && !unasked.contains("GitHub"), "{unasked}");
+        assert!(implement_guide(&target, " --pr feat/x", &[], &[]).contains("`piccolo comments --pr feat/x`"));
 
         fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
-    fn finds_worktrees_by_path_branch_or_folder() {
+    fn finds_the_worktree_of_a_pull_request() {
         use crate::comments::tests::fixture;
 
-        let (root, wt, _) = fixture("cli-find");
-        let repos = vec![root.join("repo").to_string_lossy().into_owned()];
+        let (root, wt, mut store) = fixture("cli-find");
+        let target = Target::of(&wt).unwrap();
+        let repo = target.repo.clone();
         let canonical = |p: PathBuf| p.canonicalize().unwrap();
-        assert_eq!(canonical(find_worktree(&root, "feat", &repos).unwrap()), canonical(wt.clone()));
-        assert_eq!(canonical(find_worktree(Path::new("/"), "feat/x", &repos).unwrap()), canonical(wt.clone()));
-        assert_eq!(canonical(find_worktree(Path::new("/"), "main", &repos).unwrap()), canonical(root.join("repo")));
-        assert!(find_worktree(Path::new("/"), "nope", &repos).unwrap_err().contains("no folder or worktree called nope"));
+        assert_eq!(canonical(find_branch(None, &[repo.clone()], "feat/x").unwrap()), canonical(wt.clone()));
+        assert!(find_branch(None, &[repo.clone()], "nope").unwrap_err().contains("no pull request nope"));
 
-        // The same branch name in two repositories needs a path.
+        // The same branch name in two repositories: the one in the current folder.
         let other = root.join("other");
         fs::create_dir_all(&other).unwrap();
         let git = |args: &[&str]| assert!(std::process::Command::new("git").args(args).current_dir(&other).output().unwrap().status.success());
         git(&["init", "-q", "-b", "main"]);
         git(&["-c", "user.name=T", "-c", "user.email=t@e.st", "commit", "-q", "--allow-empty", "-m", "init"]);
-        let repos = [repos[0].clone(), other.to_string_lossy().into_owned()];
-        assert!(find_worktree(Path::new("/"), "main", &repos).unwrap_err().contains("in several repositories"));
+        let both = [repo.clone(), other.to_string_lossy().into_owned()];
+        assert!(find_branch(None, &both, "main").unwrap_err().contains("in several repositories"));
+        assert_eq!(canonical(find_branch(Some(&repo), &both, "main").unwrap()), canonical(root.join("repo")));
 
-        assert_eq!(take_worktree_option(vec!["guide".into(), "-C".into(), "x".into()]), (Some("x".into()), vec!["guide".into()]));
-        assert_eq!(shell_quote("/a/b.c"), "/a/b.c");
-        assert_eq!(shell_quote("/a b/it's"), "'/a b/it'\\''s'");
+        // A request and a comment know their branch, and follow it to another worktree.
+        let request = store.add_request(&target, Kind::Review, "codex", None, None, &[]).unwrap();
+        let comment = store.add_general_thread(&target, By::REVIEWER, "x", &[]).unwrap();
+        let moved = root.join("moved");
+        git::git(Path::new(&repo), &["worktree", "move", wt.to_str().unwrap(), moved.to_str().unwrap()]).unwrap();
+        for target in [store.request_target(request.id).unwrap(), store.thread_target(comment).unwrap()] {
+            assert_eq!(canonical(checkout(&target).unwrap()), canonical(moved.clone()));
+        }
+        assert!(checkout(&Target { branch: Some("gone".into()), ..target.clone() }).unwrap_err().contains("isn't checked out"));
+
+        // Without a pull request there's nothing to review, until one is opened.
+        assert!(need_pull(&store, &target).unwrap_err().contains("feat/x has no pull request yet"));
+        store.create_local_pull(&target, "X", "", None, None).unwrap();
+        assert!(need_pull(&store, &target).is_ok());
+
+        // Comments of one pull request at a time; deleted ones are passed over.
+        let main = Target::of(Path::new(&repo)).unwrap();
+        assert!(same_pull(&store, &target, &[comment, 99]).is_ok());
+        assert!(same_pull(&store, &main, &[comment]).unwrap_err().contains("isn't on main"));
 
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn takes_the_pull_request_from_anywhere() {
+        let words = |text: &str| text.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(On::take(words("guide --request #7")).unwrap(), (On::Request(7), words("guide")));
+        assert_eq!(On::take(words("--pr feat/x comments --all")).unwrap(), (On::Pull("feat/x".into()), words("comments --all")));
+        assert_eq!(On::take(words("comments")).unwrap(), (On::Here, words("comments")));
+        assert!(On::take(words("guide --request")).is_err());
+        assert!(On::take(words("guide --request 7 --pr feat/x")).is_err());
+        // An option that isn't there isn't posted as text.
+        assert!(Args::parse(&words("3 -C /wt Fixed"), &[]).is_err());
+        assert!(Args::parse(&words("3 -"), &[]).is_ok());
+        assert_eq!(shell_quote("/a/b.c"), "/a/b.c");
+        assert_eq!(shell_quote("/a b/it's"), "'/a b/it'\\''s'");
     }
 
     #[test]
@@ -916,7 +1157,7 @@ mod tests {
         store.reply(id, By::REVIEWER, "", &[only_image]).unwrap();
 
         let threads = store.threads(&target, false).unwrap();
-        let out = format_threads(&target, &threads, false, "");
+        let out = format_threads(&target, &threads, false);
         let path = |n: usize| threads[0].messages[n].attachments[0].path.clone();
         assert!(out.contains(&format!("**Reviewer:** Looks off:\nAttached image (640×480): {}\n", path(0))), "{out}");
         assert!(out.contains(&format!("**Reviewer:**\nAttached image (10×20): {}\n", path(1))), "{out}");

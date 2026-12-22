@@ -9,9 +9,9 @@
 //! A session's role on the branch follows from what it was last asked: reviewers review, and the
 //! session building the branch, or asked to address comments, implements.
 
-use crate::comments::{blocking, now_ms, sql, Store, Target};
+use crate::comments::{blocking, now_ms, sql, target_from_row, Store, Target};
 use crate::git::{self, Result};
-use crate::sessions::{self, shell_quote, Caller, Session};
+use crate::sessions::{self, Caller, Session};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::Serialize;
 use std::collections::HashSet;
@@ -136,7 +136,7 @@ impl Store {
         }
         let request = self.add_request(target, kind, agent, session, head, &threads)?;
         let again = kind == Kind::Review && self.previous_review(target, agent, session, request.id)?.is_some();
-        let text = prompt(&request, &self.title(target)?, &target.label(), &target.worktree, again);
+        let text = prompt(&request, &self.title(target)?, again);
         Ok((request, text))
     }
 
@@ -189,6 +189,12 @@ impl Store {
     pub fn request(&self, id: i64) -> Result<Request> {
         let request = sql(self.conn.query_row("SELECT * FROM review_requests WHERE id = ?1", [id], request_from_row).optional())?;
         request.ok_or_else(|| format!("No request #{id}"))
+    }
+
+    /// The branch request `id` is about.
+    pub fn request_target(&self, id: i64) -> Result<Target> {
+        let target = sql(self.conn.query_row("SELECT repo, branch, worktree FROM review_requests WHERE id = ?1", [id], target_from_row).optional())?;
+        target.ok_or_else(|| format!("No request #{id}: it may have been stopped in Piccolo"))
     }
 
     /// Takes on request `id` for `target`'s branch, from `caller`'s session when known, which names
@@ -336,21 +342,16 @@ impl Store {
     }
 }
 
-/// The prompt that hands `request` on `branch`, in the worktree at `worktree`, to an agent. It
-/// opens with `title`, since agents name a new session after its first message.
-fn prompt(request: &Request, title: &str, branch: &str, worktree: &str, again: bool) -> String {
-    let guide = format!("Run `piccolo -C {} guide --request {}` and follow the steps it prints.", shell_quote(worktree), request.id);
-    let task = match request.kind {
-        Kind::Review => {
-            let again = if again { " again, now that it has changed" } else { "" };
-            format!("review the changes on {branch} for Piccolo{again}")
-        }
-        Kind::Implement => match request.threads.len() {
-            1 => format!("address a review comment from Piccolo on {branch}"),
-            n => format!("address {n} review comments from Piccolo on {branch}"),
-        },
+/// The prompt that hands `request` to an agent, which finds out the rest from the guide. It opens
+/// with `title`, the work's name, since agents name a new session after its first message.
+fn prompt(request: &Request, title: &str, again: bool) -> String {
+    let task = match (request.kind, request.threads.len()) {
+        (Kind::Review, _) if again => "review its pull request in Piccolo again, now that it has changed".to_string(),
+        (Kind::Review, _) => "review its pull request in Piccolo".to_string(),
+        (Kind::Implement, 1) => "address a review comment on its pull request in Piccolo".to_string(),
+        (Kind::Implement, n) => format!("address {n} review comments on its pull request in Piccolo"),
     };
-    format!("{title}: {task}. The worktree is {worktree}. {guide}")
+    format!("{title}: {task}. Run `piccolo guide --request {}` and follow the steps it prints.", request.id)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -466,17 +467,16 @@ mod tests {
         assert!(list(&store, &other).unwrap().is_empty());
         store.cancel_request(unasked.id).unwrap();
         assert_eq!(list(&store, &target).unwrap().len(), 2);
-        let text = prompt(&again, "Knight moves", "feat/knight-moves", "/wt/a b", true);
-        assert!(text.starts_with("Knight moves: review the changes on feat/knight-moves for Piccolo again, now that it has changed. The worktree is /wt/a b."), "{text}");
-        assert!(text.contains("`piccolo -C '/wt/a b' guide --request "), "{text}");
+        let text = prompt(&again, "Knight moves", true);
+        let expected = format!("Knight moves: review its pull request in Piccolo again, now that it has changed. Run `piccolo guide --request {}` and follow the steps it prints.", again.id);
+        assert_eq!(text, expected);
 
         // Asked to address comments: the comments are kept, and a review asked afterwards isn't
         // taken for a second one.
         let implement = store.add_request(&target, Kind::Implement, "claude", None, None, &[first, 9]).unwrap();
         assert_eq!((implement.kind, implement.threads.clone()), (Kind::Implement, vec![first, 9]));
-        let text = prompt(&implement, "Knight moves", "feat/knight-moves", "/wt", false);
-        assert!(text.starts_with("Knight moves: address 2 review comments from Piccolo on feat/knight-moves. The worktree is /wt."), "{text}");
-        assert!(text.contains("guide --request "), "{text}");
+        let text = prompt(&implement, "Knight moves", false);
+        assert!(text.starts_with("Knight moves: address 2 review comments on its pull request in Piccolo. Run `piccolo guide --request "), "{text}");
         let claude = Caller { id: "claude-1".into(), agent: "claude".into() };
         store.start_request(&target, implement.id, Some(&claude)).unwrap();
         // `done` for a review doesn't finish it; for the work it was asked, it does.

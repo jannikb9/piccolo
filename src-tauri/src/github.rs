@@ -7,8 +7,9 @@
 //! request of a stack, which only the REST API's asynchronous merge can. Approving and
 //! anything else stay out of reach. A pull request's diff isn't in GraphQL, so repository paths of
 //! the REST API can be read too, with GET only, and so can a GitHub Actions job's log, to find its
-//! failed tests.
+//! failed tests. The `piccolo` command answers comments added to a review from GitHub (`reply`).
 
+use crate::comments::GithubSource;
 use crate::programs;
 use serde_json::{Map, Value};
 use std::io::Write;
@@ -200,6 +201,22 @@ fn parse_rest(stdout: &str, stderr: &str, success: bool) -> Result<Value, String
     Err(if message.is_empty() { "GitHub didn't answer".into() } else { message })
 }
 
+/// Answers the comment `source` on GitHub, from the account `gh` is signed in to.
+pub fn reply(source: &GithubSource, body: &str) -> Result<(), String> {
+    let (name, variables) = reply_mutation(source, body);
+    mutate(name, &variables).map(|_| ())
+}
+
+/// A code thread is answered in the thread. GitHub has no replies to other comments, so those are
+/// answered with a comment on the pull request that links the one it's about.
+fn reply_mutation(source: &GithubSource, body: &str) -> (&'static str, Map<String, Value>) {
+    let (name, variables) = match &source.thread {
+        Some(thread) => ("replyToThread", [("thread", thread.clone()), ("body", body.to_string())]),
+        None => ("comment", [("id", source.pull.clone()), ("body", format!("> In reply to {}\n\n{body}", source.url))]),
+    };
+    (name, variables.into_iter().map(|(k, v)| (k.to_string(), Value::String(v))).collect())
+}
+
 fn mutation(name: &str) -> Option<String> {
     let all: Map<String, Value> = serde_json::from_str(MUTATIONS).ok()?;
     all.get(name)?.as_str().map(String::from)
@@ -309,6 +326,17 @@ mod tests {
         assert_eq!(mutation("mergePullRequest"), None);
         assert_eq!(mutation("addPullRequestReview"), None);
         assert!(mutate("closePullRequest", &Map::new()).unwrap_err().contains("Unknown change"));
+    }
+
+    #[test]
+    fn answers_threads_in_place_and_other_comments_with_a_link() {
+        let mut source = GithubSource { pull: "PR_1".into(), thread: Some("PRRT_1".into()), url: "https://github.com/o/r/pull/1#c".into() };
+        let (name, variables) = reply_mutation(&source, "Fixed");
+        assert_eq!((name, Value::Object(variables)), ("replyToThread", json!({ "thread": "PRRT_1", "body": "Fixed" })));
+        source.thread = None;
+        let (name, variables) = reply_mutation(&source, "Fixed");
+        let body = "> In reply to https://github.com/o/r/pull/1#c\n\nFixed";
+        assert_eq!((name, Value::Object(variables)), ("comment", json!({ "id": "PR_1", "body": body })));
     }
 
     #[test]

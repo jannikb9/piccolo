@@ -57,6 +57,7 @@ import type {
   DownloadProgress,
   FileVersions,
   GeneralThread,
+  GithubSource,
   LineRange,
   LocalPull,
   PullRequest,
@@ -161,12 +162,13 @@ export const api = {
     range: LineRange;
     body: string;
     images: ImageUpload[];
+    github?: GithubSource;
   }): Promise<number> =>
     isTauri ? invoke("add_thread", args) : mockAddThread(args.path, args.file, args.range, args.body, args.images),
 
   /** A comment on the worktree's branch as a whole; resolves to the new thread's id. */
-  addGeneralThread: (path: string, body: string, images: ImageUpload[]): Promise<number> =>
-    isTauri ? invoke("add_general_thread", { path, body, images }) : mockAddGeneralThread(path, body, images),
+  addGeneralThread: (path: string, body: string, images: ImageUpload[], github?: GithubSource): Promise<number> =>
+    isTauri ? invoke("add_general_thread", { path, body, images, github }) : mockAddGeneralThread(path, body, images),
 
   replyThread: (id: number, body: string, images: ImageUpload[]): Promise<void> =>
     isTauri ? invoke("reply_thread", { id, body, images }) : mockReply(id, body, images),

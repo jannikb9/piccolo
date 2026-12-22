@@ -889,8 +889,8 @@ mod tests {
         let request = send(&store).unwrap();
         assert_eq!((request.kind, request.threads.clone(), request.session_id.as_deref()), (Kind::Implement, vec![first, second], Some("s1")));
         let text = received();
-        assert!(text.starts_with("X: address 2 review comments from Piccolo on feat/x."), "{text}");
-        assert!(text.contains(&format!("piccolo -C {} guide --request {}", target.worktree, request.id)), "{text}");
+        assert!(text.starts_with("X: address 2 review comments on its pull request in Piccolo."), "{text}");
+        assert!(text.contains(&format!("`piccolo guide --request {}`", request.id)), "{text}");
         assert!(send(&store).is_err());
 
         // A reply brings just its thread.
@@ -898,7 +898,7 @@ mod tests {
         store.reply(first, By::REVIEWER, "Not quite", &[]).unwrap();
         let again = send(&store).unwrap();
         assert_eq!(again.threads, [first]);
-        assert!(received().starts_with("X: address a review comment from Piccolo"));
+        assert!(received().starts_with("X: address a review comment on its pull request in Piccolo"));
 
         // Nothing is counted as seen when the session can't be reached.
         std::thread::sleep(std::time::Duration::from_millis(2));

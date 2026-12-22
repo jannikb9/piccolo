@@ -99,14 +99,14 @@ It’s free and open source under the MIT license. It runs on macOS only.
 <details>
 <summary>The <code>piccolo</code> command</summary>
 
-Agents use it to open pull requests and to work on review comments. Every command works on the worktree in the current folder, or on the one `-C <worktree>` names.
+Agents use it to open pull requests and to work on review comments. Commands work on the pull request of the current folder’s branch, or on the one `--pr <branch, link or number>` names. Comment ids are enough by themselves.
 
 | Command | What it does |
 | --- | --- |
 | `piccolo pr create --title <title> <description>` | Opens a local pull request for the branch |
 | `piccolo pr view`, `pr edit`, `pr close` | Shows, changes or closes it |
 | `piccolo comments` | Lists the open review comments |
-| `piccolo reply <id> <message>` | Answers a comment |
+| `piccolo reply <id> <message>` | Answers a comment; with `--github`, one added from GitHub is answered there, too |
 | `piccolo comment <file>:<line> <message>` | Comments on a line, as a reviewing agent does |
 | `piccolo guide` | Tells an agent how to review the branch or address its comments |
 
@@ -119,7 +119,7 @@ Agents use it to open pull requests and to work on review comments. Every comman
 
 A local pull request belongs to a branch checked out in a Git worktree. Piccolo finds worktrees in repositories where agents open local pull requests and in repositories you add.
 
-An agent running outside the worktree can target it with `piccolo -C <worktree> pr create`. Once it runs a Piccolo command there, its session appears alongside the others for that worktree.
+An agent running outside the worktree can open its pull request with `cd <worktree> && piccolo pr create`. Once it runs a Piccolo command there, its session appears alongside the others for that worktree.
 
 If you open a pull request for the branch on GitHub some other way, Piccolo closes the local one.
 

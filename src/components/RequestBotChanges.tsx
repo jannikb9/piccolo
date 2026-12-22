@@ -9,17 +9,18 @@ import type { Comment as GithubComment, Thread as GithubThread } from "../pulls/
 import type { Repo, Worktree } from "../types";
 import { BuilderBot } from "./BotIcons";
 
-/** The worktree that has the pull request's branch, where its review is; none, no button. */
-const Checkout = createContext<{ repo: Repo; worktree: Worktree } | null>(null);
+/** The worktree that has the pull request's branch, where its review is (none, no button), and the pull request's id on GitHub. */
+const Checkout = createContext<{ repo: Repo; worktree: Worktree; pull: string } | null>(null);
 
-export function RequestChangesProvider({ repo, worktree, children }: { repo?: Repo; worktree?: Worktree; children: ReactNode }) {
-  return <Checkout.Provider value={repo && worktree ? { repo, worktree } : null}>{children}</Checkout.Provider>;
+export function RequestChangesProvider({ repo, worktree, pull, children }: { repo?: Repo; worktree?: Worktree; pull: string; children: ReactNode }) {
+  return <Checkout.Provider value={repo && worktree ? { repo, worktree, pull } : null}>{children}</Checkout.Provider>;
 }
 
 /**
  * Adds what a bot said on GitHub to the branch's review, so Request changes sends it to an agent
  * with the rest: a code thread on its lines (with any replies), or a comment or review on the
- * branch as a whole. It says where it came from, with the link, so it's added once.
+ * branch as a whole. It says where it came from, with the link, so it's added once,
+ * and the agent answers it on GitHub, too.
  */
 export function RequestChangesButton({ comment, thread, compact }: { comment?: GithubComment; thread?: GithubThread; compact?: boolean }) {
   const checkout = useContext(Checkout);
@@ -35,12 +36,14 @@ export function RequestChangesButton({ comment, thread, compact }: { comment?: G
 function Button({
   repo,
   worktree,
+  pull,
   comments,
   thread,
   compact,
 }: {
   repo: Repo;
   worktree: Worktree;
+  pull: string;
   comments: GithubComment[];
   thread?: GithubThread;
   compact?: boolean;
@@ -62,9 +65,9 @@ function Button({
             },
           }
         : null;
-    add.mutate({ body: describe(comments, thread), at });
+    add.mutate({ body: describe(comments, thread), at, github: { pull, thread: thread?.id ?? null, url } });
   };
-  const label = added ? "In your review: Request changes sends it" : "Add it to your review, for Request changes to send to an agent";
+  const label = added ? "In your review: Request changes sends it" : "Add it to your review, for Request changes to send to an agent, which replies on GitHub, too";
   const icon = add.isPending ? <LoaderCircle size={13} className="animate-spin" /> : added ? <Check size={13} /> : <BuilderBot width={13} height={13} />;
   return (
     <Tooltip label={add.error ? `Couldn't add it: ${add.error instanceof Error ? add.error.message : String(add.error)}` : label}>
