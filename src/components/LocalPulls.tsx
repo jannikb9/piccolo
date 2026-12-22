@@ -7,6 +7,7 @@ import { queryClient, useLocalPulls, useSessions, useSetLocalPullClosed, useWork
 import type { LocalPull, Repo, Worktree } from "../types";
 import { listOpenedPull, usePullLists } from "../pulls/lib/queries";
 import { cn, timeAgo } from "../lib/utils";
+import { sortPulls } from "../pulls/lib/lists";
 import { Section } from "../pulls/components/Section";
 import { pullKey, useStore as usePullsStore } from "../pulls/store";
 import { AgentIcon } from "./AgentIcon";
@@ -26,6 +27,9 @@ export const localIdOf = (key: string | null) => (key?.startsWith("local:") ? Nu
 export type LocalItem = Omit<WorktreeEntry, "worktree" | "local"> & { worktree: Worktree | undefined; local: LocalPull };
 
 const NO_LOCALS: LocalPull[] = [];
+
+/** When a local pull request last changed: its title or description, or anything in its worktree. */
+const updatedAt = ({ local, worktree }: LocalItem) => Math.max(local.updatedAt, worktree?.updatedAt ?? 0);
 
 /** A repository of a local pull request that isn't among those read (yet). */
 const unreadRepo = (path: string): Repo => ({ id: path, name: path.split("/").pop() ?? path, path, defaultBranch: null, worktrees: [], error: null });
@@ -118,8 +122,8 @@ function useGithubTargets(entries: WorktreeEntry[]) {
 }
 
 /**
- * The local pull requests the sidebar lists, newest first, matching `filter`: the open ones, as
- * the database has them, each with its worktree when one has its branch checked out. Once the
+ * The local pull requests the sidebar lists, in the order chosen there, matching `filter`: the open
+ * ones, as the database has them, each with its worktree when one has its branch checked out. Once the
  * branch's pull request on GitHub is listed among the GitHub ones, the local one isn't (and is
  * closed, `useAdoptGithubPulls`); one moving there stays until then.
  */
@@ -127,9 +131,10 @@ export function useLocalItems(filter = "") {
   const { loading, entries, repos } = useWorktreeOverview();
   const locals = useLocalPulls().data ?? NO_LOCALS;
   const { targets, merged, listed, moves } = useGithubTargets(entries);
+  const sort = usePullsStore((s) => s.sort);
   const items = useMemo(() => {
     const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-    return locals
+    const shown = locals
       .map((local): LocalItem => {
         const entry = entries.find((e) => e.local?.id === local.id);
         if (entry) return { ...entry, local };
@@ -145,9 +150,9 @@ export function useLocalItems(filter = "") {
         return words.every((w) => text.includes(w));
       })
       // One moving to GitHub is closed already, but not as far as anyone can tell.
-      .map((e) => (e.local.closed && e.state === "closed" ? { ...e, state: "open" as const } : e))
-      .sort((a, b) => b.local.createdAt - a.local.createdAt);
-  }, [locals, entries, repos, filter, targets, listed, moves]);
+      .map((e) => (e.local.closed && e.state === "closed" ? { ...e, state: "open" as const } : e));
+    return sortPulls(shown, sort, (e) => ({ repo: e.repo.name, created: e.local.createdAt, updated: updatedAt(e) }));
+  }, [locals, entries, repos, filter, targets, listed, moves, sort]);
   return { loading, items, entries, targets, merged, listed };
 }
 
@@ -214,6 +219,7 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
   // Only running sessions, as on a worktree's row; the branch row lists the rest.
   const agents = [...new Set(useSessions(worktree).filter((s) => s.running).map((s) => s.agent))];
   const draft = useMovingAsDraft(local.id);
+  const sort = usePullsStore((s) => s.sort);
   return (
     <button
       type="button"
@@ -236,7 +242,7 @@ function LocalRow({ item, selected, onSelect }: { item: LocalItem; selected: boo
           {repo.name} · {local.branch}
         </span>
         <span>·</span>
-        <span className="shrink-0">{timeAgo(local.createdAt)}</span>
+        <span className="shrink-0">{timeAgo(sort === "created" ? local.createdAt : updatedAt(item))}</span>
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {worktree?.dirty && (
             <Tooltip label="Uncommitted changes">

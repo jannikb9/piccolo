@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PullLists, PullSummary } from "../types";
-import { addedElsewhere, arrangePulls, groupStacks, mergedSince } from "./lists";
+import { addedElsewhere, arrangePulls, groupStacks, mergedSince, SORTS, type PullSort } from "./lists";
 
 const pull = (id: string, title = id, labels: string[] = [], updatedAt = "2026-01-01"): PullSummary =>
   ({ id, repo: "o/r", number: 1, title, author: null, labels: labels.map((name) => ({ name, color: "fff" })), reasons: ["author"], updatedAt }) as unknown as PullSummary;
@@ -71,7 +71,7 @@ describe("arrangePulls", () => {
     };
     const ids = (key: string) => arrangePulls(lists, "", {}).sections.find((s) => s.key === key)!.pulls.map((p) => p.id);
     expect(ids("mine")).toEqual(["new", "a"]);
-    expect(ids("added")).toEqual(["merged", "theirs"]);
+    expect(ids("added")).toEqual(["theirs", "merged"]);
   });
 
   it("lists the viewer's merged pull requests since the range's start under Merged, and in no other list", () => {
@@ -91,6 +91,43 @@ describe("arrangePulls", () => {
     expect(ids("today", "merged")).toEqual(["b"]);
     expect(ids("week", "merged")).toEqual(["b", "c"]);
     expect(ids("today", "mine")).toEqual(["a"]);
+  });
+});
+
+describe("arrangePulls' order", () => {
+  const at = (id: string, repo: string, createdAt: string, updatedAt: string, more: Partial<PullSummary> = {}) => ({ ...pull(id), repo, createdAt, updatedAt, ...more });
+  const lists: PullLists = {
+    viewer: "me",
+    mine: [
+      at("a", "zed/api", "2026-01-01", "2026-01-09"),
+      at("b", "acme/web", "2026-01-03", "2026-01-08"),
+      at("c", "acme/api", "2026-01-02", "2026-01-07"),
+    ],
+    reviewRequested: [at("waiting", "acme/web", "2026-01-01", "2026-01-01")],
+    involved: [at("other", "acme/api", "2026-01-05", "2026-01-05")],
+    added: [],
+    merged: [
+      at("m1", "acme/web", "2026-01-01", "2026-01-04", { mergedAt: "2026-01-04" }),
+      // Commented on after it was merged.
+      at("m2", "acme/api", "2026-01-02", "2026-01-06", { mergedAt: "2026-01-03" }),
+    ],
+  };
+  const ids = (sort: PullSort, key: string) => arrangePulls(lists, "", {}, 0, sort).sections.find((s) => s.key === key)!.pulls.map((p) => p.id);
+
+  it("sorts each section by last update, creation, or repository name and then last update", () => {
+    expect(ids("updated", "mine")).toEqual(["a", "b", "c"]);
+    expect(ids("created", "mine")).toEqual(["b", "c", "a"]);
+    expect(ids("repo", "mine")).toEqual(["a", "c", "b"]);
+  });
+
+  it("takes merging as the last update under Merged", () => {
+    expect(ids("updated", "merged")).toEqual(["m1", "m2"]);
+    expect(ids("created", "merged")).toEqual(["m2", "m1"]);
+    expect(ids("repo", "merged")).toEqual(["m2", "m1"]);
+  });
+
+  it("keeps the ones waiting for a review first in every order", () => {
+    for (const { key } of SORTS) expect(ids(key, "involved")).toEqual(["waiting", "other"]);
   });
 });
 

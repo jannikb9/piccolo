@@ -1,5 +1,6 @@
 import {
   AtSign,
+  Check,
   CircleCheck,
   CircleDot,
   CircleX,
@@ -16,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import * as Popover from "@radix-ui/react-popover";
+import * as RadioGroup from "@radix-ui/react-radio-group";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useLocalItems } from "../../components/LocalPulls";
 import { CheckBox } from "../../components/ui";
@@ -23,7 +25,7 @@ import { motionRow, useListMotion } from "../../lib/listMotion";
 import { queryClient, removePull, usePullLists } from "../lib/queries";
 import { cn, repoName, timeAgo } from "../lib/utils";
 import { isUnread, pullKey, useStore } from "../store";
-import { arrangePulls, mergedSince, SECTIONS, stackKey, type MergedRange } from "../lib/lists";
+import { arrangePulls, mergedSince, SECTIONS, SORTS, stackKey, type MergedRange, type PullSort } from "../lib/lists";
 import type { PullLists, PullSummary, Reason } from "../types";
 import { AddPull } from "./AddPull";
 import { Section } from "./Section";
@@ -68,9 +70,10 @@ export function PullList({ local }: { local?: ReactNode }) {
   const mergedRange = useStore((s) => s.mergedRange);
   const setMergedRange = useStore((s) => s.setMergedRange);
   const since = mergedSince(mergedRange);
+  const sort = useStore((s) => s.sort);
   const hiddenSections = useStore((s) => s.hiddenSections);
   const localCount = useLocalItems(filter).items.length;
-  const arranged = useMemo(() => (lists.data ? arrangePulls(lists.data, filter, dismissedIds, since) : null), [lists.data, filter, dismissedIds, since]);
+  const arranged = useMemo(() => (lists.data ? arrangePulls(lists.data, filter, dismissedIds, since, sort) : null), [lists.data, filter, dismissedIds, since, sort]);
   const loaded = !!lists.data;
   const list = useRef<HTMLDivElement>(null);
   useListMotion(list);
@@ -94,7 +97,7 @@ export function PullList({ local }: { local?: ReactNode }) {
             className="min-w-0 flex-1 bg-transparent text-[12.5px] text-fg outline-none placeholder:text-fg-faint"
           />
         </label>
-        <SectionsMenu
+        <ListMenu
           items={[
             { key: "local", title: "Local", count: localCount, unread: false, listed: true },
             ...SECTIONS.map(({ key, title }) => {
@@ -106,12 +109,12 @@ export function PullList({ local }: { local?: ReactNode }) {
         />
       </div>
       {/*
-        Rows slide to where they're listed now; another filter or range shows at once. The room for
+        Rows slide to where they're listed now; another filter, range or order shows at once. The room for
         the scrollbar is always kept, and matched on the left, so a list growing past the sidebar's
         height (Merged's last week) doesn't narrow the rows. Kept by always scrolling: WebKit, which
         the app runs in, ignores `scrollbar-gutter` for a styled scrollbar.
       */}
-      <div ref={list} data-motion-view={`${filter}\n${mergedRange}\n${Object.keys(hiddenSections).sort()}`} className="relative min-h-0 flex-1 overflow-y-scroll pb-4 pl-2.5">
+      <div ref={list} data-motion-view={`${filter}\n${mergedRange}\n${sort}\n${Object.keys(hiddenSections).sort()}`} className="relative min-h-0 flex-1 overflow-y-scroll pb-4 pl-2.5">
         {local}
         {/* Once read, the lists stay shown when reading them again fails, with why above them. */}
         {lists.isError && <p className={cn("selectable border-t border-border px-1.5 pt-2 text-[12.5px]", arranged ? "pb-1 text-warn" : "text-del")}>{String(lists.error.message ?? lists.error)}</p>}
@@ -194,20 +197,22 @@ export function PullList({ local }: { local?: ReactNode }) {
 type SectionItem = { key: string; title: string; count: number | undefined; unread: boolean; listed: boolean };
 
 /**
- * Which of the sidebar's sections are shown: a checkbox for each one there is, and for each hidden
- * one. The button's tooltip says how many are hidden; it looks the same either way.
+ * How the sidebar lists pull requests: what its sections are sorted by, and which are shown, with a
+ * checkbox for each one there is, and for each hidden one. The button's tooltip says how many are hidden; it looks the same either way.
  */
-function SectionsMenu({ items }: { items: SectionItem[] }) {
+function ListMenu({ items }: { items: SectionItem[] }) {
   const hidden = useStore((s) => s.hiddenSections);
+  const sort = useStore((s) => s.sort);
+  const setSort = useStore((s) => s.setSort);
   const toggleSection = useStore((s) => s.toggleSection);
   const showAll = useStore((s) => s.showAllSections);
   // Only sections there are: a key kept from an earlier set of sections doesn't count.
   const hiddenCount = items.filter((item) => hidden[item.key]).length;
   return (
     <Popover.Root>
-      <Tooltip label={hiddenCount ? `Hiding ${hiddenCount} ${hiddenCount === 1 ? "section" : "sections"}` : "Sections"}>
+      <Tooltip label={hiddenCount ? `Hiding ${hiddenCount} ${hiddenCount === 1 ? "section" : "sections"}` : "Sort and sections"}>
         <Popover.Trigger
-          aria-label="Sections"
+          aria-label="Sort and sections"
           className="grid size-7 shrink-0 place-items-center rounded-md text-fg-subtle outline-none hover:bg-bg-hover hover:text-fg data-[state=open]:bg-bg-hover data-[state=open]:text-fg"
         >
           <SlidersHorizontal className="size-3.5" />
@@ -220,7 +225,24 @@ function SectionsMenu({ items }: { items: SectionItem[] }) {
           onOpenAutoFocus={(e) => e.preventDefault()}
           className="z-50 w-56 rounded-md border border-border bg-bg-raised p-2 text-[12.5px] text-fg-muted shadow-lg shadow-black/20 outline-none"
         >
-          <h3 className="px-1 pb-1.5 text-[11px] font-medium text-fg-faint">Show sections</h3>
+          <h3 className="px-1 pb-1.5 text-[11px] font-medium text-fg-faint">Sort by</h3>
+          <RadioGroup.Root aria-label="Sort by" value={sort} onValueChange={(value) => setSort(value as PullSort)}>
+            {SORTS.map(({ key, title }) => (
+              <RadioGroup.Item
+                key={key}
+                value={key}
+                className="flex h-7 w-full items-center gap-2 rounded px-1 text-left outline-none hover:bg-bg-hover hover:text-fg focus-visible:bg-bg-hover data-[state=checked]:text-fg"
+              >
+                <span className="grid size-3.5 shrink-0 place-items-center">
+                  <RadioGroup.Indicator asChild>
+                    <Check className="size-3.5" />
+                  </RadioGroup.Indicator>
+                </span>
+                {title}
+              </RadioGroup.Item>
+            ))}
+          </RadioGroup.Root>
+          <h3 className="mt-1.5 border-t border-border px-1 pt-2 pb-1.5 text-[11px] font-medium text-fg-faint">Show sections</h3>
           {items
             .filter((item) => item.listed || hidden[item.key])
             .map(({ key, title, count, unread }) => (
@@ -325,6 +347,7 @@ function PullRow({
 }) {
   const reason = pull.reasons.map((r) => REASONS[r]).find(Boolean);
   const key = pullKey(pull);
+  const sort = useStore((s) => s.sort);
   return (
     <div className="group/row relative" {...motionRow(key)}>
       <button
@@ -350,7 +373,7 @@ function PullRow({
           </span>
           {pull.stack && <StackBadge place={pull.stack} />}
           <span>·</span>
-          <span className="shrink-0">{timeAgo(pull.mergedAt ?? pull.updatedAt)}</span>
+          <span className="shrink-0">{timeAgo(sort === "created" ? pull.createdAt : (pull.mergedAt ?? pull.updatedAt))}</span>
           {reason && (
             <Tooltip label={reason.label}>
               <span className="shrink-0 text-fg-faint">{reason.icon}</span>
@@ -454,9 +477,10 @@ export function ChecksIcon({ state, size = 12 }: { state: PullSummary["checks"];
 export function useVisiblePulls(lists: PullLists | undefined, filter: string): PullSummary[] {
   const dismissed = useStore((s) => s.dismissed);
   const since = mergedSince(useStore((s) => s.mergedRange));
+  const sort = useStore((s) => s.sort);
   const hidden = useStore((s) => s.hiddenSections);
   return useMemo(
-    () => (lists ? arrangePulls(lists, filter, dismissed, since).sections.flatMap((s) => (hidden[s.key] ? [] : s.pulls)) : []),
-    [lists, filter, dismissed, since, hidden],
+    () => (lists ? arrangePulls(lists, filter, dismissed, since, sort).sections.flatMap((s) => (hidden[s.key] ? [] : s.pulls)) : []),
+    [lists, filter, dismissed, since, sort, hidden],
   );
 }

@@ -1,4 +1,5 @@
 import type { PullLists, PullSummary } from "../types";
+import { repoName } from "./utils";
 
 type ListKey = keyof Omit<PullLists, "viewer">;
 
@@ -19,6 +20,27 @@ export function mergedSince(range: MergedRange, now = new Date()) {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() - (range === "week" ? 7 : 0)).getTime();
 }
 
+/** What each section is sorted by: the last change or the opening, latest first, or the repository's name. */
+export type PullSort = "updated" | "created" | "repo";
+
+/** The orders to choose from, as the sidebar's menu lists them. */
+export const SORTS: { key: PullSort; title: string }[] = [
+  { key: "updated", title: "Last updated" },
+  { key: "created", title: "Created" },
+  { key: "repo", title: "Repository" },
+];
+
+/** What sorting looks at, of a local pull request or one on GitHub; times in epoch ms. */
+type SortFields = { repo: string; created: number; updated: number };
+
+/** A copy of `items` in the order `sort` names; a repository's own are last updated first. */
+export function sortPulls<T>(items: T[], sort: PullSort, fields: (item: T) => SortFields): T[] {
+  return items
+    .map((item) => ({ item, ...fields(item) }))
+    .sort((a, b) => (sort === "created" ? b.created - a.created : (sort === "repo" && a.repo.localeCompare(b.repo)) || b.updated - a.updated))
+    .map(({ item }) => item);
+}
+
 const LISTS: ListKey[] = ["mine", "reviewRequested", "involved"];
 
 /** Pull requests labelled `prototype` are listed under Prototypes instead of their own list. */
@@ -28,33 +50,35 @@ export const isPrototype = (p: PullSummary) => p.labels.some((l) => l.name.toLow
  * The lists as shown: filtered, without dismissed pull requests, which are listed apart. Pull
  * requests added by hand are under Added while no other list has them, dismissed or not, labelled
  * prototype or not. My reviews lists the ones waiting for the viewer's review, then the others
- * they're involved in. An open one of the viewer's is with theirs, as GitHub's search lists it a
+ * they're involved in, whatever the order. An open one of the viewer's is with theirs, as GitHub's search lists it a
  * little later (one just opened from a local pull request). Merged lists the viewer's merged since
- * `since` (ms), last merged first; one merged is in no other list, which may not know yet.
+ * `since` (ms); one merged is in no other list, which may not know yet. Each section is sorted by
+ * `sort`, for which merging is the last update of the ones under Merged.
  */
-export function arrangePulls(lists: PullLists, filter: string, dismissed: Record<string, true>, since = 0) {
+export function arrangePulls(lists: PullLists, filter: string, dismissed: Record<string, true>, since = 0, sort: PullSort = "updated") {
   const merged = lists.merged ?? [];
   const mergedIds = new Set(merged.map((p) => p.id));
   const open = (pulls: PullSummary[]) => pulls.filter((p) => !mergedIds.has(p.id));
   const ids = new Set([...LISTS.flatMap((key) => lists[key]), ...merged].map((p) => p.id));
   const notListed = (lists.added ?? []).filter((p) => !ids.has(p.id));
   const isOwn = (p: PullSummary) => p.state === "open" && p.reasons.includes("author");
-  const own = notListed.filter(isOwn);
-  const mine = (own.length ? [...own, ...lists.mine].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : lists.mine).filter((p) => !mergedIds.has(p.id));
-  const requested = open(lists.reviewRequested);
+  const sorted = (pulls: PullSummary[], updatedAt = (p: PullSummary) => p.updatedAt) =>
+    sortPulls(pulls, sort, (p) => ({ repo: repoName(p.repo), created: Date.parse(p.createdAt), updated: Date.parse(updatedAt(p)) }));
+  const mine = sorted(open([...notListed.filter(isOwn), ...lists.mine]));
+  const requested = sorted(open(lists.reviewRequested));
   const requestedIds = new Set(requested.map((p) => p.id));
-  const shown = { mine, involved: [...requested, ...open(lists.involved).filter((p) => !requestedIds.has(p.id))] };
+  const shown = { mine, involved: [...requested, ...sorted(open(lists.involved).filter((p) => !requestedIds.has(p.id)))] };
   const all = [...shown.mine, ...shown.involved];
   const listed = (pulls: PullSummary[]) => filterPulls(pulls, filter).filter((p) => !dismissed[p.id]);
   const sections = SECTIONS.map((section) => ({
     ...section,
     pulls:
       section.key === "prototypes"
-        ? groupStacks(listed(all.filter(isPrototype)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
+        ? groupStacks(sorted(listed(all.filter(isPrototype))))
         : section.key === "added"
-          ? groupStacks(filterPulls(notListed.filter((p) => !isOwn(p)), filter))
+          ? groupStacks(sorted(filterPulls(notListed.filter((p) => !isOwn(p)), filter)))
           : section.key === "merged"
-            ? filterPulls(merged.filter((p) => Date.parse(p.mergedAt ?? p.updatedAt) >= since), filter)
+            ? sorted(filterPulls(merged.filter((p) => Date.parse(p.mergedAt ?? p.updatedAt) >= since), filter), (p) => p.mergedAt ?? p.updatedAt)
             : groupStacks(listed(shown[section.key].filter((p) => !isPrototype(p)))),
   }));
   return { sections, dismissed: filterPulls(all, filter).filter((p) => dismissed[p.id]) };
@@ -83,8 +107,8 @@ export function filterPulls(pulls: PullSummary[], filter: string) {
 export const stackKey = (p: PullSummary) => (p.stack ? `${p.repo}@${p.stack.number}` : null);
 
 /**
- * The layers of a stack in one list stay together, where its first one is listed (the one changed
- * last), top layer first: as GitHub's stack map shows them, with the base branch at the bottom.
+ * The layers of a stack in one list stay together, where its first one is listed, top layer
+ * first: as GitHub's stack map shows them, with the base branch at the bottom.
  */
 export function groupStacks(pulls: PullSummary[]): PullSummary[] {
   const layers = new Map<string, PullSummary[]>();

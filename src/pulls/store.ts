@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { MergedRange } from "./lib/lists";
+import type { MergedRange, PullSort } from "./lib/lists";
 import type { PullSummary } from "./types";
 
 /** How a diff is laid out: one column, or the old and new versions side by side. */
@@ -24,6 +24,9 @@ type State = {
   /** How far back the Merged section goes. */
   mergedRange: MergedRange;
   setMergedRange: (range: MergedRange) => void;
+  /** What the sidebar's sections are sorted by. */
+  sort: PullSort;
+  setSort: (sort: PullSort) => void;
   /** The sidebar's sections that aren't shown, by key: "local", a list's, or "dismissed". */
   hiddenSections: Record<string, true>;
   /** Hides a section of the sidebar, or shows it again. */
@@ -61,6 +64,8 @@ export const useStore = create<State>()(
       filter: "",
       mergedRange: "today",
       setMergedRange: (mergedRange) => set({ mergedRange }),
+      sort: "updated",
+      setSort: (sort) => set({ sort }),
       hiddenSections: {},
       toggleSection: (key) =>
         set((s) => {
