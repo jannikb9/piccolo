@@ -224,7 +224,7 @@ fn sessions_to_tell(sessions: Vec<Session>, author: Option<&str>) -> Vec<Session
 
 fn moved_message(pull: &LocalPull, url: &str) -> String {
     format!(
-        "Piccolo: the reviewer pushed {} and opened the pull request \"{}\" on GitHub as a draft, with the same title and description: {url}. \
+        "Piccolo: the user pushed {} and opened the pull request \"{}\" on GitHub as a draft, with the same title and description: {url}. \
          The local pull request is closed. There's no need to push the branch or open a pull request yourself.",
         pull.branch, pull.title
     )

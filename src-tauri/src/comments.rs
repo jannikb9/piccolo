@@ -621,7 +621,7 @@ impl Store {
             )
             .optional())?;
         let Some((message_id, liked_by)) = latest else {
-            return Err(format!("#{thread_id} has nothing from the reviewer to give a thumbs up"));
+            return Err(format!("#{thread_id} has nothing from the user to give a thumbs up"));
         };
         let mut names: Vec<String> = liked_by.unwrap_or_default().split_whitespace().map(str::to_string).collect();
         if !names.iter().any(|n| n == name) {

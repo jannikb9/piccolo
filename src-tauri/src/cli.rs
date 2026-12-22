@@ -32,8 +32,8 @@ Usage:
                                      or only the ones whose ids are given
   piccolo reply [--github] <id> <message>
                                      Reply to a comment (--github: one that came from GitHub is
-                                     answered there, too, from the developer's account)
-  piccolo thumbs-up <id>             Give the reviewer's latest message in a comment a thumbs up:
+                                     answered there, too, from the user's account)
+  piccolo thumbs-up <id>             Give the user's latest message in a comment a thumbs up:
                                      you agree and have nothing to add
   piccolo comment <file>:<line>[-<end>] [--removed] <message>
                                      Comment on lines of a file as it is now (--removed: lines the
@@ -315,7 +315,7 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
             let id = thread_id(&args.positional)?;
             let name = agent_name(args.value("--as"))?.ok_or("say who you are: --as <your name>")?;
             Store::open()?.agent_thumbs_up(id, &name)?;
-            println!("Gave the reviewer's comment on #{id} a thumbs up.");
+            println!("Gave the user's comment on #{id} a thumbs up.");
             Ok(())
         }
         "comment" => {
@@ -378,15 +378,16 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
             let via = folder.option();
             let store = Store::open()?;
             let base = store.review_base(&target);
+            let known = agent_name(None)?.is_some();
             if let Some(id) = folder.request() {
                 let request = store.start_request(&target, id, caller)?;
                 if request.kind == Kind::Implement {
                     let github = from_github(&store.threads(&target, false)?, &request.threads);
-                    print!("{}", implement_guide(&target, &via, &request.threads, &github));
+                    print!("{}", implement_guide(&target, &via, &request.threads, &github, known));
                     return Ok(());
                 }
                 let previous = store.previous_review(&target, &request.agent, request.session_id.as_deref(), request.id)?;
-                print!("{}", guide(&target, base.as_deref(), &via, previous.and_then(|p| p.head).as_deref())?);
+                print!("{}", guide(&target, base.as_deref(), &via, previous.and_then(|p| p.head).as_deref(), known)?);
                 return Ok(());
             }
             if args.has("--implement") {
@@ -396,10 +397,10 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
                 }
                 same_pull(&store, &target, &only)?;
                 let github = from_github(&store.threads(&target, false)?, &only);
-                print!("{}", implement_guide(&target, &via, &only, &github));
+                print!("{}", implement_guide(&target, &via, &only, &github, known));
             } else {
                 need_pull(&store, &target)?;
-                print!("{}", guide(&target, base.as_deref(), &via, None)?);
+                print!("{}", guide(&target, base.as_deref(), &via, None, known)?);
             }
             Ok(())
         }
@@ -578,10 +579,10 @@ fn agent_name(given: Option<String>) -> Result<Option<String>> {
     Ok(Some(name))
 }
 
-/// How a message's author is shown: `Reviewer`, or the agent's name (`Codex`), or `Agent`.
+/// How a message's author is shown: `User`, or the agent's name (`Codex`), or `Agent`.
 fn author_label(author: Author, name: Option<&str>) -> String {
     match (author, name) {
-        (Author::Reviewer, _) => "Reviewer".into(),
+        (Author::Reviewer, _) => "User".into(),
         (Author::Agent, Some(name)) => {
             let mut chars = name.chars();
             chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
@@ -681,68 +682,54 @@ fn worktree_path(wt: &Path, cwd: &Path, file: &str) -> Result<String> {
 
 /// Instructions for an agent reviewing the branch, with this branch's base and commands filled in.
 /// `via` is how suggested commands name the pull request (` --request 7`), or empty in its folder;
-/// `since` the commit the agent's previous review of the branch was asked at.
-fn guide(target: &Target, base: Option<&str>, via: &str, since: Option<&str>) -> Result<String> {
+/// `since` the commit the agent's previous review of the branch was asked at. `known` when Piccolo
+/// can tell which agent it is, so it needn't sign.
+fn guide(target: &Target, base: Option<&str>, via: &str, since: Option<&str>, known: bool) -> Result<String> {
     let wt = Path::new(&target.worktree);
     let git = if via.is_empty() { "git".to_string() } else { format!("git -C {}", shell_quote(&target.worktree)) };
     let relative_to = if via.is_empty() { "the current folder" } else { "the worktree" };
-    let branch = target.label();
-    let (compared, diff) = match base {
-        Some(base) => {
-            let fork = git::merge_base(wt, base)?;
-            (
-                format!("compared with {base}, from where it branched off ({})", &fork[..fork.len().min(10)]),
-                format!("{git} diff {fork}"),
-            )
-        }
-        None => ("with no base branch found, so only its uncommitted changes".to_string(), format!("{git} diff HEAD")),
+    let (against, diff) = match base {
+        Some(base) => (format!("against {base}"), format!("{git} diff {}", git::merge_base(wt, base)?)),
+        None => ("that aren't committed (it has no base branch to compare with)".to_string(), format!("{git} diff HEAD")),
     };
     let again = match since {
-        Some(since) => format!(
-            "\n\nYou reviewed this branch before, when it was at {}. `{git} diff {since}` shows what changed since then: look there first, and check whether the comments you left were addressed.",
-            &since[..since.len().min(10)]
-        ),
+        Some(since) => format!(" You reviewed it before: start with what changed since, `{git} diff {since}`, and check that your comments were addressed."),
         None => String::new(),
     };
     Ok(format!(
         "\
 # Reviewing {branch}
 
-You're reviewing the changes on {branch} in {worktree}, {compared}. Your comments appear in Piccolo next to the diff as you post them, where the developer reads them and other agents pick them up. Don't change any files: review only.{again}
+Review the changes on {branch} in {worktree} {against}. Don't change any files.{again}
 
-1. See what changed: `{diff}` shows everything, uncommitted work included, and `{git} status --short` lists new files as untracked (??); read those whole. Read the surrounding code where the diff alone doesn't tell you enough.
-2. Read what's been said already: `piccolo comments{via} --all`. The Reviewer's comments are the developer's own review; other agents' are marked with their name. Don't raise a point again, whether it's open, resolved or dismissed (the developer decided that one needs no action). Join the open threads where you have something to give, and leave the rest alone:
-   - A question you can answer from the code: `piccolo reply --as <your name> <id> \"...\"` with the answer and where you found it.
-   - A point you agree with and have nothing to add: `piccolo thumbs-up --as <your name> <id>`, instead of a reply that only says so.
-   - A point you agree with and can add to, or disagree with: reply with what you found, and why. Check the claim against the code before taking a side, and say so when it holds only partly.
-3. Comment on the lines each issue is about. Paths are relative to {relative_to}, and line numbers are those of the file as it is now:
-   - `piccolo comment{via} --as <your name> <file>:<line> \"...\"`
-   - `piccolo comment{via} --as <your name> <file>:<start>-<end> \"...\"`
-   - `piccolo comment{via} --as <your name> --removed <file>:<line> \"...\"` for lines the branch removed, numbered as in the old version
-   - `piccolo comment{via} --as <your name> --general \"...\"` for a point about the change as a whole rather than particular lines: the approach, something missing, how the parts fit together
-   For a long message, pass `-` instead and write it to stdin.
-4. What's worth a comment: bugs, missed cases, risky or surprising behaviour, unclear names or structure, tests that don't check what they claim. One issue per comment: say what's wrong and why, and suggest a fix. No praise, and no nits a formatter or linter would catch.
-5. When you've finished, run `piccolo done{via} --as <your name>`. It tells the developer you're done, so run it once, at the end, even when you found nothing to comment on. Don't post a summary that repeats your comments.
-6. Finish with one line in the chat: how many comments you left, which threads you joined, and the most important point.
-
-Sign everything with `--as` and your name (e.g. `--as codex`), so the developer sees who wrote what.
-",
+1. Read the diff: `{diff}`. New files that aren't committed are only in `{git} status --short` (??); read those whole, and the surrounding code where you need it.
+2. Read what's been said: `piccolo comments{via} --all`. Don't repeat a point, even a resolved or dismissed one. In open threads, answer what you can from the code (`piccolo reply <id> \"...\"`), give the user's comments you agree with a thumbs up (`piccolo thumbs-up <id>`), and otherwise reply only to add something or disagree. Check the code first.
+3. Comment on what's wrong: `piccolo comment{via} <file>:<line> \"...\"`. Use `<file>:<start>-<end>` for a range, `--removed` for lines the branch removed (with their old numbers), `--general` instead of a file for the change as a whole, and `-` as the message to read a long one from stdin. Paths start at {relative_to}; line numbers are those of the file as it is now.
+   Look for bugs, missed cases, risky behaviour, unclear names or structure, and tests that don't test what they claim. One issue per comment: what's wrong, why, and a fix. No praise or linter nits.
+4. Run `piccolo done{via}` once at the end, even without comments.
+5. End with one line in the chat: how many comments you left, and the most important point.
+{sign}",
+        branch = target.label(),
         worktree = target.worktree,
+        sign = sign(known),
     ))
+}
+
+/// Asks an agent Piccolo can't recognise to say who it is.
+fn sign(known: bool) -> &'static str {
+    if known { "" } else { "\nAdd `--as <your name>` (e.g. `--as gemini`) to `comment`, `reply`, `thumbs-up` and `done`, so the user sees who wrote what.\n" }
 }
 
 /// Instructions for an agent addressing comments on the branch: `threads` (every open one when
 /// empty), of which `github` came from GitHub. `via` is how suggested commands name the pull
-/// request (` --request 7`), or empty in its folder.
-fn implement_guide(target: &Target, via: &str, threads: &[i64], github: &[i64]) -> String {
-    let branch = target.label();
+/// request (` --request 7`), or empty in its folder; `known` as for [`guide`].
+fn implement_guide(target: &Target, via: &str, threads: &[i64], github: &[i64], known: bool) -> String {
     let ids: String = threads.iter().map(|id| format!(" {id}")).collect();
-    let which = if threads.is_empty() {
-        "the open review comments".to_string()
-    } else {
-        format!("review comments {}", hashes(threads))
+    let which = match threads {
+        [] => "the open review comments".to_string(),
+        [id] => format!("review comment #{id}"),
+        ids => format!("review comments {}", hashes(ids)),
     };
-    let files = if via.is_empty() { "the current folder".to_string() } else { format!("the worktree {}", target.worktree) };
     // Comment ids are enough; a request also says what's finished.
     let list = if ids.is_empty() { via } else { &ids };
     let done = if via.starts_with(" --request") { "" } else { " --implement" };
@@ -750,7 +737,7 @@ fn implement_guide(target: &Target, via: &str, threads: &[i64], github: &[i64]) 
         String::new()
     } else {
         format!(
-            "\n   - From GitHub: {}. Answer these there, too: `piccolo reply --github --as <your name> <id> \"...\"` posts your reply on the pull request as well as in Piccolo, so don't post it any other way. It goes out from the developer's account and the whole team can read it: say what you changed, or why nothing needs to change, and don't say it's pushed unless it is. Questions for the reviewer go without `--github`.",
+            "\n   - From GitHub: {}. Reply to these with `piccolo reply --github <id> \"...\"`, which posts there, too, from the user's account, for the whole team to read. Say what you changed, or why nothing needs to change, and don't claim it's pushed. Questions for the user go without `--github`.",
             hashes(github)
         )
     };
@@ -758,21 +745,22 @@ fn implement_guide(target: &Target, via: &str, threads: &[i64], github: &[i64]) 
         "\
 # Addressing review comments on {branch}
 
-The reviewer asks you to address {which} on {branch} in {worktree}: change the code where they ask for it, and answer each comment. Comments signed by another agent (e.g. **Codex:**) are a second opinion, not the reviewer's request: apply them when they're right, otherwise reply why not.
+Address {which} on {branch} in {worktree}.
 
-1. `piccolo comments{list}` lists them: the file, current line numbers and the code the reviewer saw (`>` marks the commented lines; \"Outdated\" means the code has changed since). A comment can include screenshots, listed as `Attached image (WxH): <path>`: open each one before acting, since the comment may only make sense with it. A general comment has no file or lines: it's about the branch as a whole.
-2. Apply what each comment asks for, in the files in {files}. If you disagree or it's unclear, leave the code alone and ask in your reply.
-3. Reply to every comment: `piccolo reply --as <your name> <id> \"<what you changed, or your question>\"`. Keep it short and concrete. Don't resolve comments: the reviewer does that after checking.{on_github}
-4. When you've finished, run `piccolo done{via} --as <your name>{done}`. It tells the reviewer you're done, so run it once, at the end, also when there was nothing to change.
-5. Finish with one line in the chat, e.g. \"I applied all the changes and answered the comments\" (or \"…except #3, where I asked a question\").
-
-Sign everything with `--as` and your name (e.g. `--as codex`), so the reviewer sees who wrote what.
-",
+1. Read them: `piccolo comments{list}`. `>` marks the commented lines, and \"outdated\" means the code has changed since. Open every attached image: the comment may not make sense without it.
+2. Make the changes in that worktree. If a comment is unclear or you disagree, leave the code alone and say so in your reply. Comments signed by another agent are a second opinion: apply them when they're right.
+3. Commit your changes. Don't push.
+4. Reply to every comment, short and concrete: `piccolo reply <id> \"<what you changed, or your question>\"`. Don't resolve any: the user does, after checking.{on_github}
+5. Run `piccolo done{via}{done}` once at the end, even if nothing needed changing.
+6. End with one line in the chat, e.g. \"I applied all the changes and answered the comments\" (or \"…except #3, where I asked a question\").
+{sign}",
+        branch = target.label(),
         worktree = target.worktree,
+        sign = sign(known),
     )
 }
 
-/// Markdown for an agent: each thread with the code it's about, then how to answer.
+/// Markdown for an agent: each thread with the code it's about. How to answer is in the guides.
 fn format_threads(target: &Target, threads: &[Thread], include_resolved: bool) -> String {
     let (branch, worktree) = (target.label(), &target.worktree);
     let what = if include_resolved { "review comments" } else { "open review comments" };
@@ -783,13 +771,13 @@ fn format_threads(target: &Target, threads: &[Thread], include_resolved: bool) -
     let mut out = format!("# Review comments on {branch}\n\nWorktree: {worktree} (file paths below are relative to it)\n\n");
     let count = threads.len();
     out.push_str(&format!(
-        "{count} {}. Line numbers refer to the files as they are now; the code shown is what the reviewer saw.\n",
+        "{count} {}. Line numbers refer to the files as they are now; the code shown is what was commented on.\n",
         if count == 1 { what.trim_end_matches('s').to_string() } else { what.to_string() },
     ));
     for thread in threads {
         out.push_str(&format!("\n## #{} · {}", thread.id, location(thread)));
         if thread.dismissed {
-            out.push_str(" (dismissed: the reviewer decided it needs no action; don't raise it again)");
+            out.push_str(" (dismissed: the user decided it needs no action)");
         } else if thread.resolved {
             out.push_str(" (resolved)");
         }
@@ -809,7 +797,7 @@ fn format_threads(target: &Target, threads: &[Thread], include_resolved: bool) -
             let edited = if message.edited_at.is_some() { " (edited)" } else { "" };
             out.push_str(&format!("\n**{who}{edited}:**{gap}{body}\n"));
             if message.thumbs_up {
-                out.push_str("The reviewer gave this a thumbs up.\n");
+                out.push_str("The user gave this a thumbs up.\n");
             }
             for name in &message.liked_by {
                 out.push_str(&format!("{} gave this a thumbs up.\n", author_label(Author::Agent, Some(name))));
@@ -818,13 +806,6 @@ fn format_threads(target: &Target, threads: &[Thread], include_resolved: bool) -
                 out.push_str(&format!("Attached image ({}×{}): {}\n", image.width, image.height, image.path));
             }
         }
-    }
-    out.push_str(&format!(
-        "\n---\nAfter addressing a comment, reply with what you changed: `piccolo reply <id> \"<message>\"`\n"
-    ));
-    let github = from_github(threads, &[]);
-    if !github.is_empty() {
-        out.push_str(&format!("After addressing one from GitHub ({}), add `--github` to answer it there, too.\n", hashes(&github)));
     }
     out
 }
@@ -931,7 +912,7 @@ mod tests {
         assert!(agent_name(Some("two words".into())).is_err());
         assert_eq!(author_label(Author::Agent, Some("codex")), "Codex");
         assert_eq!(author_label(Author::Agent, None), "Agent");
-        assert_eq!(author_label(Author::Reviewer, None), "Reviewer");
+        assert_eq!(author_label(Author::Reviewer, None), "User");
     }
 
     #[test]
@@ -974,7 +955,7 @@ mod tests {
         store.agent_thumbs_up(mine, "claude").unwrap();
         let threads = store.threads(&Target::of(&wt).unwrap(), false).unwrap();
         let out = format_threads(&Target::of(&wt).unwrap(), &threads, false);
-        assert!(out.contains("**Reviewer:** Is this needed?\nClaude gave this a thumbs up.\n"), "{out}");
+        assert!(out.contains("**User:** Is this needed?\nClaude gave this a thumbs up.\n"), "{out}");
 
         // Lines that aren't there, and paths outside the worktree.
         let error = comment(&mut store, &wt, "a.txt:40", Side::Additions).unwrap_err();
@@ -1035,7 +1016,6 @@ mod tests {
         assert_eq!((from_github(&threads, &[]), from_github(&threads, &[mine])), (vec![bots], vec![]));
         let out = format_threads(&target, &threads, false);
         assert!(out.contains("From GitHub: https://github.com/o/r/pull/1#c\n"), "{out}");
-        assert!(out.contains(&format!("from GitHub (#{bots}), add `--github`")), "{out}");
 
         fs::remove_dir_all(&root).unwrap();
     }
@@ -1046,38 +1026,31 @@ mod tests {
 
         let (root, wt, _) = fixture("cli-guide");
         let target = Target::of(&wt).unwrap();
-        let in_worktree = guide(&target, Some("main"), "", None).unwrap();
+        let has = |text: &str, parts: &[&str]| parts.iter().for_each(|part| assert!(text.contains(part), "{part}: {text}"));
+        let in_worktree = guide(&target, Some("main"), "", None, true).unwrap();
         assert!(in_worktree.starts_with("# Reviewing feat/x\n"), "{in_worktree}");
-        assert!(in_worktree.contains("compared with main, from where it branched off"), "{in_worktree}");
-        assert!(in_worktree.contains("`piccolo comment --as <your name> <file>:<line>"), "{in_worktree}");
-        assert!(in_worktree.contains("`git status --short`"), "{in_worktree}");
-        assert!(in_worktree.contains("`piccolo comment --as <your name> --general"), "{in_worktree}");
-        assert!(in_worktree.contains("`piccolo done --as <your name>`"), "{in_worktree}");
-        assert!(in_worktree.contains("`piccolo thumbs-up --as <your name> <id>`"), "{in_worktree}");
-        assert!(in_worktree.contains("`piccolo reply --as <your name> <id>"), "{in_worktree}");
-        assert!(!in_worktree.contains("reviewed this branch before"), "{in_worktree}");
+        has(&in_worktree, &["against main.", "`git status --short`", "`piccolo comment <file>:<line> ", "`piccolo done`", "Paths start at the current folder"]);
+        assert!(!in_worktree.contains("reviewed it before") && !in_worktree.contains("--as"), "{in_worktree}");
 
         // Asked for by Piccolo, the commands that need the pull request name the request, and git the worktree.
-        let asked = guide(&target, Some("main"), " --request 7", Some("0123456789abcdef")).unwrap();
+        let asked = guide(&target, Some("main"), " --request 7", Some("0123456789abcdef"), true).unwrap();
         let git = format!("git -C {}", shell_quote(&target.worktree));
-        for command in ["comment --request 7 --as <your name> <file>:<line>", "comments --request 7 --all`", "done --request 7 --as <your name>`", "reply --as <your name> <id>"] {
-            assert!(asked.contains(&format!("`piccolo {command}")), "{command}: {asked}");
-        }
-        assert!(asked.contains(&format!("`{git} status --short`")) && asked.contains("relative to the worktree"), "{asked}");
-        assert!(asked.contains(&format!("when it was at 0123456789. `{git} diff 0123456789abcdef` shows what changed")), "{asked}");
+        has(&asked, &["`piccolo comment --request 7 <file>:<line> ", "`piccolo comments --request 7 --all`", "`piccolo done --request 7`", "`piccolo reply <id> "]);
+        has(&asked, &["Paths start at the worktree", &format!("`{git} status --short`"), &format!("`{git} diff 0123456789abcdef`")]);
 
         // Addressing comments: the ones asked about, finished with the request; or all open ones.
-        let asked = implement_guide(&target, " --request 8", &[3, 5], &[5]);
+        let asked = implement_guide(&target, " --request 8", &[3, 5], &[5], true);
         assert!(asked.starts_with("# Addressing review comments on feat/x\n"), "{asked}");
-        assert!(asked.contains("address review comments #3, #5 on feat/x"), "{asked}");
-        assert!(asked.contains("`piccolo comments 3 5`") && asked.contains("`piccolo reply --as <your name> <id>"), "{asked}");
-        assert!(asked.contains("`piccolo done --request 8 --as <your name>`"), "{asked}");
-        assert!(asked.contains(&format!("in the worktree {}", target.worktree)), "{asked}");
-        assert!(asked.contains("From GitHub: #5. Answer these there, too: `piccolo reply --github --as <your name> <id>"), "{asked}");
-        let unasked = implement_guide(&target, "", &[], &[]);
-        assert!(unasked.contains("address the open review comments") && unasked.contains("`piccolo comments` lists"), "{unasked}");
-        assert!(unasked.contains("`piccolo done --as <your name> --implement`") && !unasked.contains("GitHub"), "{unasked}");
-        assert!(implement_guide(&target, " --pr feat/x", &[], &[]).contains("`piccolo comments --pr feat/x`"));
+        has(&asked, &["Address review comments #3, #5 on feat/x", "`piccolo comments 3 5`", "`piccolo reply <id> ", "`piccolo done --request 8`", "Commit your changes"]);
+        has(&asked, &["From GitHub: #5. Reply to these with `piccolo reply --github <id> "]);
+        let unasked = implement_guide(&target, "", &[], &[], true);
+        has(&unasked, &["Address the open review comments", "`piccolo comments`.", "`piccolo done --implement`"]);
+        assert!(!unasked.contains("GitHub") && !unasked.contains("--as"), "{unasked}");
+        has(&implement_guide(&target, " --pr feat/x", &[], &[], true), &["`piccolo comments --pr feat/x`"]);
+
+        // An agent Piccolo can't recognise is asked to sign.
+        has(&guide(&target, Some("main"), "", None, false).unwrap(), &["`--as <your name>`"]);
+        has(&implement_guide(&target, "", &[], &[], false), &["`--as <your name>`"]);
 
         fs::remove_dir_all(&root).unwrap();
     }
@@ -1159,8 +1132,8 @@ mod tests {
         let threads = store.threads(&target, false).unwrap();
         let out = format_threads(&target, &threads, false);
         let path = |n: usize| threads[0].messages[n].attachments[0].path.clone();
-        assert!(out.contains(&format!("**Reviewer:** Looks off:\nAttached image (640×480): {}\n", path(0))), "{out}");
-        assert!(out.contains(&format!("**Reviewer:**\nAttached image (10×20): {}\n", path(1))), "{out}");
+        assert!(out.contains(&format!("**User:** Looks off:\nAttached image (640×480): {}\n", path(0))), "{out}");
+        assert!(out.contains(&format!("**User:**\nAttached image (10×20): {}\n", path(1))), "{out}");
 
         fs::remove_dir_all(&root).unwrap();
     }
