@@ -2,7 +2,7 @@
 //! has seen of them.
 //!
 //! Sessions are found two ways. Every running Claude Code session (terminal or desktop app)
-//! describes itself in `~/.claude/sessions/<pid>.json`: its id, folder, title, whether it's busy,
+//! describes itself in `~/.claude/sessions/<pid>.json`: its id, folder, title,
 //! and the Unix socket that is its inbox. Writing one stream-json `user` frame to that socket hands
 //! the session a message, which it takes as its next turn (the same mechanism Spock uses to pair
 //! sessions). The format is Claude Code's own and undocumented, and the sender gets no confirmation.
@@ -39,8 +39,6 @@ pub struct Session {
     pub agent: String,
     /// The session's title, as its app shows it.
     pub title: Option<String>,
-    /// `busy` while a turn runs (a message waits until it ends), else `idle`; running sessions only.
-    pub status: Option<String>,
     /// Whether it runs now: known for Claude Code sessions; `None` for other agents' sessions.
     pub running: Option<bool>,
     /// The folder it runs in, when running: the worktree, or a folder above it.
@@ -78,7 +76,6 @@ struct Entry {
     cwd: String,
     kind: Option<String>,
     name: Option<String>,
-    status: Option<String>,
     started_at: Option<i64>,
     messaging_socket_path: Option<String>,
 }
@@ -258,7 +255,6 @@ fn match_sessions(
                     id: l.entry.session_id.clone(),
                     agent: "claude".into(),
                     title: l.entry.name.clone().filter(|n| !n.trim().is_empty()),
-                    status: l.entry.status.clone(),
                     running: Some(true),
                     cwd: Some(l.cwd.to_string_lossy().into_owned()),
                     in_worktree,
@@ -281,7 +277,6 @@ fn match_sessions(
                 Some(Session {
                     id: id.clone(),
                     title: titles.get(id).cloned(),
-                    status: None,
                     // Claude Code registers every running session, so one missing has ended.
                     running: (agent == "claude").then_some(false),
                     agent,
@@ -394,7 +389,6 @@ impl Session {
             id: id.into(),
             agent: "claude".into(),
             title: None,
-            status: None,
             running,
             cwd: None,
             in_worktree,

@@ -73,9 +73,12 @@ function authorOf(sessions: AgentSession[], requestOf: (session: AgentSession) =
 
 type AgentState = "running" | "busy" | "idle";
 
-/** A session's state: busy while a turn or a request runs, else running or not. */
+/**
+ * A session's state: busy while it has a request from Piccolo, else running or not. What else it
+ * does, such as a turn started in its own app, isn't Piccolo's business.
+ */
 function stateOf(session: AgentSession, request: ReviewRequest | undefined): AgentState {
-  if (session.status === "busy" || (!!request && isUnderway(request))) return "busy";
+  if (request && isUnderway(request)) return "busy";
   return session.running ? "running" : "idle";
 }
 
@@ -130,11 +133,9 @@ function SessionRow({
       : request.kind === "review"
         ? "Reviewing"
         : `Addressing ${plural(request.threads.length, "comment")}`
-    : session.status === "busy"
-      ? "Working"
-      : author
-        ? `Author · ${plural(written, "comment")}`
-        : plural(written, "comment");
+    : author
+      ? `Author · ${plural(written, "comment")}`
+      : plural(written, "comment");
   const detail = session.model ? `${modelLabel(session.model)} · ${doing}` : doing;
 
   return (
@@ -357,17 +358,17 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
   const starting = activity.requests.some((r) => r.kind === "implement" && isUnderway(r) && !r.sessionId);
   const atWork = !!author && activity.requests.some((r) => r.kind === "implement" && isUnderway(r) && r.sessionId === author.id);
   const working = current.filter((s) => stateOf(s, requestOf(s)) === "busy");
-  // With no comments to send, the button says what's under way rather than offering a review
-  // in the middle of it: a click then opens the menu.
+  // With no comments to send, the button says which request is under way rather than offering a
+  // review in the middle of it: a click then opens the menu.
   // From the click on, not once the session says it took it on: no flash of the button as it was.
   const pendingKind = send.isPending ? "implement" : review.isPending ? "review" : null;
   const pendingSession = current.find((s) => s.id === (send.isPending ? send.variables : review.isPending ? review.variables : null));
-  const atWorkOn = pendingSession ?? working.find((s) => requestOf(s)) ?? working[0];
+  const atWorkOn = pendingSession ?? working[0];
   const workKind = pendingSession ? pendingKind : atWorkOn && requestOf(atWorkOn)?.kind;
   const status =
-    (requesting && !pendingSession) || !atWorkOn ? null : workKind === "review" ? "Reviewing" : workKind === "implement" ? "Addressing" : "Working";
+    (requesting && !pendingSession) || !atWorkOn ? null : workKind === "review" ? "Reviewing" : "Addressing";
   const statusLine = atWorkOn
-    ? `${sessionName(atWorkOn)} is ${workKind === "review" ? "reviewing the branch" : workKind === "implement" ? "addressing the comments" : "at work"}`
+    ? `${sessionName(atWorkOn)} is ${workKind === "review" ? "reviewing the branch" : "addressing the comments"}`
     : "";
 
   // A click's session isn't in its own list.
@@ -392,7 +393,6 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
       <TooltipLine shortcut={reviewShortcut && "⌘⇧R"}>
         {again ? `Ask ${sessionName(again)} to review the branch again` : "Ask for a review of the branch"}
       </TooltipLine>
-      {again && stateOf(again, requestOf(again)) === "busy" && <span className="text-fg-subtle">It's at work right now</span>}
       {author && activity.open.length > 0 && (
         <span className="text-fg-subtle">
           {atWork ? `${sessionName(author)} is addressing the comments` : `${sessionName(author)} has every comment`}
@@ -478,7 +478,7 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
       {!copied && requesting && !status && (
         <span className="tabular grid h-4 min-w-4 place-items-center rounded-full bg-accent px-1 text-[10.5px] font-semibold text-accent-fg">{threads.length}</span>
       )}
-      {/* An agent on the branch is at work; the menu says which. */}
+      {/* A request is under way; the menu says whose. */}
       {(working.length > 0 || !!pendingSession) && <LoaderCircle className="size-3 animate-spin text-mod" />}
     </SplitButton>
   );

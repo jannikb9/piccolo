@@ -212,8 +212,6 @@ export type AgentSession = {
   agent: string;
   /** Its title, as its app shows it. */
   title: string | null;
-  /** `busy` while a turn runs (comments sent then wait for it to end), else `idle`; running sessions only. */
-  status: string | null;
   /** Whether it runs now: known for Claude Code sessions, `null` for other agents'. */
   running: boolean | null;
   /** The folder it runs in, when running: the worktree, or a folder above it holding several repositories. */

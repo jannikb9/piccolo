@@ -100,7 +100,6 @@ mockState.sessions.push({
   id: "claude",
   agent: "claude",
   title: SESSION_TITLE,
-  status: "idle",
   running: true,
   cwd: WORKTREE,
   inWorktree: true,
@@ -135,7 +134,6 @@ const message = (authorName: string, body: string): CommentMessage => ({
 });
 
 const threads = () => (mockState.threads[WORKTREE] ??= []);
-const session = (id: string) => mockState.sessions.find((s) => s.id === id)!;
 /** The newest request of `kind`, as the app made it when the reviewer asked. */
 const latest = (kind: ReviewRequest["kind"]) => mockState.requests.find((r) => r.kind === kind)!;
 
@@ -162,7 +160,6 @@ const act =
 const demo = {
   /** Claude takes on the comments sent to it. */
   claudeWorks: act(() => {
-    session("claude").status = "busy";
     latest("implement").startedAt = Date.now();
   }),
 
@@ -183,7 +180,6 @@ const demo = {
 
   /** Claude is done with the comments. */
   claudeDone: act(() => {
-    session("claude").status = "idle";
     latest("implement").finishedAt = Date.now();
   }),
 
