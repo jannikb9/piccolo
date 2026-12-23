@@ -21,22 +21,22 @@ export function SidebarToggle({ collapsed, onToggle }: { collapsed: boolean; onT
 /** From how many worktrees to delete the clean-up button asks for attention. */
 const MANY_WORKTREES = 20;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** When the clean-up button last jumped (ms), kept so it's once a day at most. */
+/** When the clean-up button last jumped (ms), kept so it's once per calendar day. */
 const JUMPED_KEY = "piccolo.cleanUpJumped";
 
 /**
- * Opens Clean Up Worktrees (⇧⌘K). With many worktrees to delete, its icon jumps a little when the
- * app comes to the front (or opens in front), once a day at most.
+ * Opens Clean Up Worktrees (⇧⌘K). With many worktrees to delete, it has a dot, and its icon jumps a
+ * little the first time each day the app comes to the front (or opens in front).
  */
 function CleanUpButton() {
   const removable = useRemovableCount();
+  const many = removable >= MANY_WORKTREES;
   const [jumping, setJumping] = useState(false);
   useEffect(() => {
     const jump = () => {
-      if (removable < MANY_WORKTREES) return;
-      if (Date.now() - Number(localStorage.getItem(JUMPED_KEY) ?? 0) < DAY_MS) return;
+      if (!many) return;
+      const last = new Date(Number(localStorage.getItem(JUMPED_KEY) ?? 0));
+      if (last.toDateString() === new Date().toDateString()) return;
       localStorage.setItem(JUMPED_KEY, String(Date.now()));
       setJumping(true);
       // Longer than the jump takes: the class goes, so the next day's jump plays again.
@@ -47,10 +47,11 @@ function CleanUpButton() {
     return onWindowFocusChanged((focused) => {
       if (focused) jump();
     });
-  }, [removable]);
+  }, [many]);
   return (
-    <IconButton label="Clean up worktrees" shortcut="⇧⌘K" onClick={openCleanUp}>
+    <IconButton label={many ? `Clean up ${removable} worktrees` : "Clean up worktrees"} shortcut="⇧⌘K" className="relative" onClick={openCleanUp}>
       <BrushCleaning className={cn("size-4", jumping && "animate-jump")} />
+      {many && <span className="absolute top-0.5 right-0.5 size-1.5 rounded-full bg-news" />}
     </IconButton>
   );
 }
