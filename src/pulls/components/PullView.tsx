@@ -146,7 +146,7 @@ export function PullView({
           <TabButton active={tab === "files"} onClick={() => setTab("files")} icon={<FileDiff size={14} />} label="Files changed" count={pull.changedFiles} lines={pull} />
           {local.worktree && (
             <span className="ml-auto flex shrink-0 items-center gap-2">
-              {review && local.repo && <PullDiffControls repo={local.repo} worktree={local.worktree} />}
+              {review && local.repo && <PullDiffControls repo={local.repo} worktree={local.worktree} push />}
               <PullAgentActions worktree={local.worktree} />
             </span>
           )}

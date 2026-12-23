@@ -61,7 +61,7 @@ function View({ id, leading }: { id: number; leading?: ReactNode }) {
         )}
         {pull && (
           <span className="ml-auto flex shrink-0 items-center gap-1">
-            {entry && !pull.closed && !entry.github && (
+            {entry && !pull.closed && (!entry.github || entry.github.state === "closed") && (
               <span className="mr-1 flex">
                 <CreateOnGitHub pull={pull} entry={entry} />
               </span>

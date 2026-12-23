@@ -138,16 +138,16 @@ export function AgentActions({ worktree }: { worktree: Worktree }) {
 
 /**
  * What the diff of a worktree shows, as its toolbar has it: its layout and what it hides, which
- * changes, and pushing them. Its size is on the Files changed tab.
+ * changes, and with `push` pushing them. Its size is on the Files changed tab.
  */
-export function DiffControls({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
+export function DiffControls({ repo, worktree, push }: { repo: Repo; worktree: Worktree; push?: boolean }) {
   const { base } = useBranchState(repo, worktree);
   const scope = useDiffScope(worktree, base);
   return (
     <>
       <DiffOptions />
       <CommitPicker worktree={worktree} base={base} scope={scope} />
-      <PushButton repo={repo} worktree={worktree} />
+      {push && <PushButton repo={repo} worktree={worktree} />}
     </>
   );
 }

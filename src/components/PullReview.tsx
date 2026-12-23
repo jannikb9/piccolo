@@ -27,11 +27,14 @@ export function PullAgentActions({ worktree }: { worktree: Worktree }) {
   );
 }
 
-/** The diff's size, layout and filters, commit picker and push, for the Files changed tab's row. */
-export function PullDiffControls({ repo, worktree }: { repo: Repo; worktree: Worktree }) {
+/**
+ * The diff's layout and filters and the commit picker, for the Files changed tab's row. `push` adds
+ * the Push button, for pull requests on GitHub: a local one is pushed by Create on GitHub.
+ */
+export function PullDiffControls({ repo, worktree, push }: { repo: Repo; worktree: Worktree; push?: boolean }) {
   return (
     <QueryClientProvider client={queryClient}>
-      <DiffControls repo={repo} worktree={worktree} />
+      <DiffControls repo={repo} worktree={worktree} push={push} />
     </QueryClientProvider>
   );
 }
