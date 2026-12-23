@@ -189,6 +189,9 @@ export function usePullDetail(repo: string | null, number: number | null): { det
   };
 }
 
+/** Reads a pull request again now, when something is known to have changed it. */
+export const rereadPull = ({ repo, number }: { repo: string; number: number }) => queryClient.invalidateQueries({ queryKey: keys.detail(repo, number) });
+
 /** How long a pull request seen merged is listed so while GitHub's search doesn't know. */
 const JUST_MERGED_MS = 10 * 60_000;
 

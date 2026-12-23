@@ -88,6 +88,7 @@ pub fn run() {
             requests::send_comments,
             requests::copy_prompt,
             requests::request_review,
+            requests::request_description,
             requests::stop_request,
             navigate::find_symbol,
             navigate::file_text,

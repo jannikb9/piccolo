@@ -7,8 +7,9 @@ import { DiscussionIcon, GitHubMark, TabButton, type Tab } from "../pulls/compon
 import { CopyButton, IconButton, Skeleton, Tooltip } from "../pulls/components/ui";
 import { useShortcut } from "../pulls/lib/shortcuts";
 import { plural } from "../pulls/lib/utils";
-import type { ChangedFile, DiffOptions, LocalPull } from "../types";
+import type { ChangedFile, DiffOptions, LocalPull, Worktree } from "../types";
 import { AgentIcon } from "./AgentIcon";
+import { DescriptionActions } from "./DescriptionActions";
 import { Markdown } from "./Markdown";
 import { PullAgentActions, PullDiffControls, PullReview } from "./PullReview";
 import { SplitButton } from "./SessionList";
@@ -199,7 +200,7 @@ function Conversation({
           </span>
         )}
       </div>
-      {editing ? <EditForm pull={pull} onDone={() => onEditing(false)} /> : <Description pull={pull} onEdit={() => onEditing(true)} />}
+      {editing ? <EditForm pull={pull} onDone={() => onEditing(false)} /> : <Description pull={pull} worktree={entry?.worktree} onEdit={() => onEditing(true)} />}
     </div>
   );
 }
@@ -225,19 +226,16 @@ function Size({ entry }: { entry: WorktreeEntry }) {
 }
 
 /** As GitHub's: a long one is cut short until asked for. */
-function Description({ pull, onEdit }: { pull: LocalPull; onEdit: () => void }) {
+function Description({ pull, worktree, onEdit }: { pull: LocalPull; worktree: Worktree | undefined; onEdit: () => void }) {
   const long = pull.body.length > 900 || pull.body.split("\n").length > 18;
   const [expanded, setExpanded] = useState(false);
+  const actions = <DescriptionActions onEdit={onEdit} worktree={pull.closed ? undefined : worktree} pull={null} />;
   return (
-    <section className="group relative rounded-lg border border-border-subtle bg-bg-raised p-4">
-      <span className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-        <IconButton label="Edit the description" onClick={onEdit}>
-          <Pencil size={14} />
-        </IconButton>
-      </span>
+    <section className="group/description relative rounded-lg border border-border-subtle bg-bg-raised p-4">
       {pull.body ? (
         <>
           <div className={cn(long && !expanded && "max-h-72 overflow-hidden")}>
+            {actions}
             <Markdown text={pull.body} className="text-fg-muted" />
           </div>
           {long && (
@@ -254,7 +252,10 @@ function Description({ pull, onEdit }: { pull: LocalPull; onEdit: () => void }) 
           )}
         </>
       ) : (
-        <p className="text-[12.5px] text-fg-faint italic">No description.</p>
+        <div className="flow-root">
+          {actions}
+          <p className="text-[12.5px] text-fg-faint italic">No description.</p>
+        </div>
       )}
     </section>
   );

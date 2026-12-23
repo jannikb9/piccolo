@@ -363,6 +363,7 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
             match done.kind {
                 Kind::Review => println!("Finished your review of {} with {}.", target.label(), count("comment", "comments")),
                 Kind::Implement => println!("Finished addressing the comments on {}, with {}.", target.label(), count("reply", "replies")),
+                Kind::Describe => println!("Finished with the description of {}.", target.label()),
             }
             Ok(())
         }
@@ -384,6 +385,10 @@ fn run(command: &str, args: &[String], folder: &Folder, caller: Option<&Caller>)
                 if request.kind == Kind::Implement {
                     let github = from_github(&store.threads(&target, false)?, &request.threads);
                     print!("{}", implement_guide(&target, &via, &request.threads, &github, known));
+                    return Ok(());
+                }
+                if request.kind == Kind::Describe {
+                    print!("{}", describe_guide(&target, base.as_deref(), &via, request.pull.as_deref(), known)?);
                     return Ok(());
                 }
                 let previous = store.previous_review(&target, &request.agent, request.session_id.as_deref(), request.id)?;
@@ -685,13 +690,8 @@ fn worktree_path(wt: &Path, cwd: &Path, file: &str) -> Result<String> {
 /// `since` the commit the agent's previous review of the branch was asked at. `known` when Piccolo
 /// can tell which agent it is, so it needn't sign.
 fn guide(target: &Target, base: Option<&str>, via: &str, since: Option<&str>, known: bool) -> Result<String> {
-    let wt = Path::new(&target.worktree);
-    let git = if via.is_empty() { "git".to_string() } else { format!("git -C {}", shell_quote(&target.worktree)) };
+    let (git, against, diff) = diff_commands(target, base, via)?;
     let relative_to = if via.is_empty() { "the current folder" } else { "the worktree" };
-    let (against, diff) = match base {
-        Some(base) => (format!("against {base}"), format!("{git} diff {}", git::merge_base(wt, base)?)),
-        None => ("that aren't committed (it has no base branch to compare with)".to_string(), format!("{git} diff HEAD")),
-    };
     let again = match since {
         Some(since) => format!(" You reviewed it before: start with what changed since, `{git} diff {since}`, and check that your comments were addressed."),
         None => String::new(),
@@ -712,6 +712,44 @@ Review the changes on {branch} in {worktree} {against}. Don't change any files.{
         branch = target.label(),
         worktree = target.worktree,
         sign = sign(known),
+    ))
+}
+
+/// For a guide: git as run on `target`'s worktree, what its changes are against, and the command
+/// that shows them.
+fn diff_commands(target: &Target, base: Option<&str>, via: &str) -> Result<(String, String, String)> {
+    let git = if via.is_empty() { "git".to_string() } else { format!("git -C {}", shell_quote(&target.worktree)) };
+    let (against, diff) = match base {
+        Some(base) => (format!("against {base}"), format!("{git} diff {}", git::merge_base(Path::new(&target.worktree), base)?)),
+        None => ("that aren't committed (it has no base branch to compare with)".to_string(), format!("{git} diff HEAD")),
+    };
+    Ok((git, against, diff))
+}
+
+/// Instructions for an agent asked to bring the pull request's description up to date: the one on
+/// GitHub at `pull`, else the local one. The rest as for [`guide`].
+fn describe_guide(target: &Target, base: Option<&str>, via: &str, pull: Option<&str>, known: bool) -> Result<String> {
+    let (git, against, diff) = diff_commands(target, base, via)?;
+    let (read, write) = match pull {
+        Some(url) => (format!("gh pr view {url} --json title,body"), format!("gh pr edit {url} --body-file -")),
+        None => (format!("piccolo pr view{via}"), format!("piccolo pr edit{via} -")),
+    };
+    let sign = if known { "" } else { "\nAdd `--as <your name>` (e.g. `--as gemini`) to `done`, so the user sees who it was.\n" };
+    Ok(format!(
+        "\
+# Updating the description of {branch}'s pull request
+
+Check the pull request's description against the changes on {branch} in {worktree} {against}, and update it where it no longer fits. Don't change any files, the title or anything else on the pull request.
+
+1. Read the description: `{read}`.
+2. Read the changes: `{diff}`. New files that aren't committed are only in `{git} status --short` (??).
+3. Look for what's wrong or out of date, what's missing that a reviewer needs (what changed and why), and what's no longer part of the change. Use what you know from working on it, but don't claim anything you haven't checked.
+4. If something needs to change, write the whole new description in Markdown to the stdin of `{write}`. Keep its structure, language and tone, and everything that's still right, word for word: links, images, checklists, HTML comments and what the user wrote. Keep it short. If it's fine as it is, leave it.
+5. Run `piccolo done{via}` once at the end, even if nothing needed changing.
+6. End with one line in the chat: what you changed in the description, or that it still fits.
+{sign}",
+        branch = target.label(),
+        worktree = target.worktree,
     ))
 }
 
@@ -1047,6 +1085,13 @@ mod tests {
         has(&unasked, &["Address the open review comments", "`piccolo comments`.", "`piccolo done --implement`"]);
         assert!(!unasked.contains("GitHub") && !unasked.contains("--as"), "{unasked}");
         has(&implement_guide(&target, " --pr feat/x", &[], &[], true), &["`piccolo comments --pr feat/x`"]);
+
+        // Updating the description: on GitHub, or the local pull request's.
+        let github = describe_guide(&target, Some("main"), " --request 9", Some("https://github.com/o/r/pull/7"), true).unwrap();
+        has(&github, &["`gh pr view https://github.com/o/r/pull/7 ", "`gh pr edit https://github.com/o/r/pull/7 --body-file -`", "`piccolo done --request 9`", &format!("`{git} diff ")]);
+        let local = describe_guide(&target, Some("main"), " --request 9", None, true).unwrap();
+        has(&local, &["`piccolo pr view --request 9`", "`piccolo pr edit --request 9 -`"]);
+        assert!(!local.contains("gh pr") && !local.contains("--as"), "{local}");
 
         // An agent Piccolo can't recognise is asked to sign.
         has(&guide(&target, Some("main"), "", None, false).unwrap(), &["`--as <your name>`"]);

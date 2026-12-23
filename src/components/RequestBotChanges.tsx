@@ -16,6 +16,9 @@ export function RequestChangesProvider({ repo, worktree, pull, children }: { rep
   return <Checkout.Provider value={repo && worktree ? { repo, worktree, pull } : null}>{children}</Checkout.Provider>;
 }
 
+/** The worktree with the pull request's branch, if there's one. */
+export const useCheckedOut = () => useContext(Checkout)?.worktree;
+
 /**
  * Adds what a bot said on GitHub to the branch's review, so Request changes sends it to an agent
  * with the rest: a code thread on its lines (with any replies), or a comment or review on the

@@ -431,6 +431,17 @@ export function useRequestReview(worktree: Worktree) {
   });
 }
 
+/** Asks a running session to bring a pull request's description up to date: GitHub's at `pull`, or the local one's (`null`). */
+export function useRequestDescription(worktree: Worktree, pull: string | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (session: string) => api.requestDescription(worktree.path, session, pull),
+    onError: (error) => showError("Couldn't ask for the description", String(error)),
+    // Until it's among the requests, so the button doesn't flash back.
+    onSettled: () => client.invalidateQueries({ queryKey: ["sessions"] }),
+  });
+}
+
 /** Stops waiting for a request whose agent won't say it's done. */
 export function useStopRequest() {
   const client = useQueryClient();

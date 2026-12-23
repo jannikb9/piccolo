@@ -675,10 +675,10 @@ const mockSessionList: AgentSession[] = [
 ];
 
 const mockRequests: ReviewRequest[] = [
-  { id: 2, kind: "review", agent: "codex", sessionId: "mock-codex", head: "a1b2c3d", threads: [], requestedAt: minutesAgo(6), startedAt: minutesAgo(5), finishedAt: null, comments: 2 },
+  { id: 2, kind: "review", agent: "codex", sessionId: "mock-codex", head: "a1b2c3d", threads: [], pull: null, requestedAt: minutesAgo(6), startedAt: minutesAgo(5), finishedAt: null, comments: 2 },
   // Claude committed twice since.
-  { id: 3, kind: "implement", agent: "claude", sessionId: "mock-1", head: commitsOf(mockWorktree)[2].sha, threads: [2], requestedAt: minutesAgo(40), startedAt: minutesAgo(39), finishedAt: minutesAgo(3), comments: 1 },
-  { id: 1, kind: "review", agent: "claude", sessionId: "mock-old", head: "9f8e7d6", threads: [], requestedAt: minutesAgo(150), startedAt: minutesAgo(149), finishedAt: minutesAgo(131), comments: 0 },
+  { id: 3, kind: "implement", agent: "claude", sessionId: "mock-1", head: commitsOf(mockWorktree)[2].sha, threads: [2], pull: null, requestedAt: minutesAgo(40), startedAt: minutesAgo(39), finishedAt: minutesAgo(3), comments: 1 },
+  { id: 1, kind: "review", agent: "claude", sessionId: "mock-old", head: "9f8e7d6", threads: [], pull: null, requestedAt: minutesAgo(150), startedAt: minutesAgo(149), finishedAt: minutesAgo(131), comments: 0 },
 ];
 
 /** The session an agent's mock message came from. */
@@ -810,6 +810,10 @@ export function mockRequestReview(_worktreePath: string, session: string): Promi
   return mockAsk("review", session, []);
 }
 
+export function mockRequestDescription(_worktreePath: string, session: string, pull: string | null): Promise<ReviewRequest> {
+  return mockAsk("describe", session, [], pull);
+}
+
 export function mockStopRequest(id: number): Promise<void> {
   const index = mockRequests.findIndex((r) => r.id === id);
   const request = mockRequests[index];
@@ -825,7 +829,7 @@ export function mockStopRequest(id: number): Promise<void> {
 }
 
 /** `to` is `null` for a copied prompt, which any agent can take. */
-function mockAsk(kind: ReviewRequest["kind"], to: string | null, sent: number[]): Promise<ReviewRequest> {
+function mockAsk(kind: ReviewRequest["kind"], to: string | null, sent: number[], pull: string | null = null): Promise<ReviewRequest> {
   const session = mockSessionList.find((s) => s.id === to);
   const request: ReviewRequest = {
     id: Math.max(0, ...mockRequests.map((r) => r.id)) + 1,
@@ -834,6 +838,7 @@ function mockAsk(kind: ReviewRequest["kind"], to: string | null, sent: number[])
     sessionId: session?.id ?? null,
     head: "f00ba12",
     threads: sent,
+    pull,
     requestedAt: Date.now(),
     startedAt: null,
     finishedAt: null,

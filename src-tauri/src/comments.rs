@@ -343,6 +343,7 @@ impl Store {
             ("review_requests", "kind", "TEXT NOT NULL DEFAULT 'review'"),
             ("review_requests", "threads", "TEXT"),
             ("local_pulls", "session_id", "TEXT"),
+            ("review_requests", "pull", "TEXT"),
         ] {
             if !has_column(table, column)? {
                 sql(conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"), []))?;

@@ -9,10 +9,10 @@ import { BuilderBot, ReviewerBot } from "./BotIcons";
 import { IconButton, Tooltip, TooltipLine, useJustDone, useShortcut } from "./ui";
 
 /** A session as the app names it: its title, else its agent. */
-const sessionName = (session: AgentSession) => session.title ?? `${agentLabel(session.agent)} session`;
+export const sessionName = (session: AgentSession) => session.title ?? `${agentLabel(session.agent)} session`;
 
 /** A request still going: asked, or taken on but not finished. */
-const isUnderway = (request: ReviewRequest) => request.finishedAt === null;
+export const isUnderway = (request: ReviewRequest) => request.finishedAt === null;
 
 const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
 
@@ -38,17 +38,19 @@ const RECENT_MS = 60 * 60 * 1000;
  * building the branch, which comments go to. A copied prompt shows up as a session once an agent
  * takes it on.
  */
-function useAgents(worktree: Worktree) {
+export function useAgents(worktree: Worktree) {
   const sessions = useSessions(worktree);
   const activity = useSessionActivity(worktree);
   // A session's latest request; requests come newest first.
   const requestOf = (session: AgentSession) => activity.requests.find((r) => r.sessionId === session.id);
+  // What it is on the branch, reviewer or author: updating the description doesn't change that.
+  const roleOf = (session: AgentSession) => activity.requests.find((r) => r.sessionId === session.id && r.kind !== "describe");
   const isCurrent = (session: AgentSession) => {
     const request = requestOf(session);
     return session.running !== false || (!!request && (isUnderway(request) || request.finishedAt! > Date.now() - RECENT_MS));
   };
   const current = sessions.filter(isCurrent);
-  return { activity, requestOf, current, author: authorOf(current, requestOf) };
+  return { activity, requestOf, roleOf, current, author: authorOf(current, roleOf) };
 }
 
 /**
@@ -56,13 +58,13 @@ function useAgents(worktree: Worktree) {
  * comments, else one never asked to review, those in the worktree first, then the latest. Only
  * sessions Piccolo can send messages to count.
  */
-function authorOf(sessions: AgentSession[], requestOf: (session: AgentSession) => ReviewRequest | undefined) {
+function authorOf(sessions: AgentSession[], roleOf: (session: AgentSession) => ReviewRequest | undefined) {
   const rank = (session: AgentSession) => [
-    requestOf(session)?.requestedAt ?? 0,
+    roleOf(session)?.requestedAt ?? 0,
     session.inWorktree ? 1 : 0,
     session.lastSeen ?? session.startedAt ?? 0,
   ];
-  const candidates = sessions.filter((s) => s.reachable && requestOf(s)?.kind !== "review");
+  const candidates = sessions.filter((s) => s.reachable && roleOf(s)?.kind !== "review");
   candidates.sort((a, b) => {
     const [ra, rb] = [rank(a), rank(b)];
     const i = ra.findIndex((v, i) => v !== rb[i]);
@@ -110,6 +112,20 @@ function Row({
   );
 }
 
+/** What a session does for a request, once asked and once it took it on, given the comments it's about. */
+const DOING: Record<ReviewRequest["kind"], Record<"asked" | "started", (comments: string) => string>> = {
+  review: { asked: () => "Asked to review", started: () => "Reviewing" },
+  implement: { asked: (comments) => `Asked to address ${comments}`, started: (comments) => `Addressing ${comments}` },
+  describe: { asked: () => "Asked to describe", started: () => "Describing" },
+};
+
+/** The agent button's word for a request under way, and what its session is doing. */
+const STATUS: Record<ReviewRequest["kind"], { label: string; doing: string }> = {
+  review: { label: "Reviewing", doing: "reviewing the branch" },
+  implement: { label: "Addressing", doing: "addressing the comments" },
+  describe: { label: "Describing", doing: "updating the description" },
+};
+
 /** A session on the branch: what it's doing, or what it wrote. */
 function SessionRow({
   session,
@@ -126,13 +142,7 @@ function SessionRow({
 }) {
   const underway = !!request && isUnderway(request);
   const doing = underway
-    ? request.startedAt === null
-      ? request.kind === "review"
-        ? "Asked to review"
-        : `Asked to address ${plural(request.threads.length, "comment")}`
-      : request.kind === "review"
-        ? "Reviewing"
-        : `Addressing ${plural(request.threads.length, "comment")}`
+    ? DOING[request.kind][request.startedAt === null ? "asked" : "started"](plural(request.threads.length, "comment"))
     : author
       ? `Author · ${plural(written, "comment")}`
       : plural(written, "comment");
@@ -330,7 +340,7 @@ function CopyItem({ onSelect }: { onSelect: () => void }) {
  * doing. An agent sent the comments becomes the author.
  */
 export function AgentButton({ worktree }: { worktree: Worktree }) {
-  const { activity, current, author, requestOf } = useAgents(worktree);
+  const { activity, current, author, requestOf, roleOf } = useAgents(worktree);
   const review = useRequestReview(worktree);
   const send = useSendComments(worktree);
   const copy = useCopyPrompt(worktree);
@@ -365,11 +375,8 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
   const pendingSession = current.find((s) => s.id === (send.isPending ? send.variables : review.isPending ? review.variables : null));
   const atWorkOn = pendingSession ?? working[0];
   const workKind = pendingSession ? pendingKind : atWorkOn && requestOf(atWorkOn)?.kind;
-  const status =
-    (requesting && !pendingSession) || !atWorkOn ? null : workKind === "review" ? "Reviewing" : "Addressing";
-  const statusLine = atWorkOn
-    ? `${sessionName(atWorkOn)} is ${workKind === "review" ? "reviewing the branch" : "addressing the comments"}`
-    : "";
+  const status = (requesting && !pendingSession) || !workKind ? null : STATUS[workKind].label;
+  const statusLine = atWorkOn && workKind ? `${sessionName(atWorkOn)} is ${STATUS[workKind].doing}` : "";
 
   // A click's session isn't in its own list.
   const reviewers = requesting ? connected : connected.filter((s) => s.id !== again?.id);
@@ -423,7 +430,7 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
           <AgentIcon name={session.agent} className="size-3.5" />
           <span className="min-w-0 flex-1 truncate text-fg">{sessionName(session)}</span>
           <ModelName session={session} />
-          {requestOf(session)?.kind === "review" && <span className="text-[11px] text-fg-subtle">Reviewer</span>}
+          {roleOf(session)?.kind === "review" && <span className="text-[11px] text-fg-subtle">Reviewer</span>}
           <span className="tabular text-[11px] text-fg-subtle">{toSend(session).length === 0 ? "Has all" : toSend(session).length}</span>
         </DropdownMenuPrimitive.Item>
       ))}
@@ -470,7 +477,7 @@ export function AgentButton({ worktree }: { worktree: Worktree }) {
     >
       <ButtonIcon
         agent={status ? atWorkOn?.agent : busy ? undefined : requesting ? author?.agent : again?.agent}
-        bot={requesting || workKind === "implement" ? BuilderBot : ReviewerBot}
+        bot={requesting || (workKind && workKind !== "review") ? BuilderBot : ReviewerBot}
         copied={copied}
       />
       {/* A narrow row keeps the mark and the count. */}

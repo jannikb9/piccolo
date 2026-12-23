@@ -29,6 +29,7 @@ import {
   mockSwitchToDefault,
   mockReply,
   mockCopyPrompt,
+  mockRequestDescription,
   mockRequestReview,
   mockStopRequest,
   mockSendComments,
@@ -215,6 +216,13 @@ export const api = {
   /** Asks the running `session` to review the worktree. */
   requestReview: (path: string, session: string): Promise<ReviewRequest> =>
     isTauri ? invoke("request_review", { path, session }) : mockRequestReview(path, session),
+
+  /**
+   * Asks the running `session` to check the pull request's description against the changes and
+   * update it: the one on GitHub at `pull`, or the worktree's local one when `null`.
+   */
+  requestDescription: (path: string, session: string, pull: string | null): Promise<ReviewRequest> =>
+    isTauri ? invoke("request_description", { path, session, pull }) : mockRequestDescription(path, session, pull),
 
   /** Stops waiting for a request whose agent won't say it's done. */
   stopRequest: (id: number): Promise<void> => (isTauri ? invoke("stop_request", { id }) : mockStopRequest(id)),

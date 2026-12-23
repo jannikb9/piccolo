@@ -12,7 +12,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { openLink } from "../lib/api";
 import { localChanges } from "../lib/localChanges";
-import { removePull, useEditPull, usePullDetail, usePullLists, type Freshness } from "../lib/queries";
+import { removePull, rereadPull, useEditPull, usePullDetail, usePullLists, type Freshness } from "../lib/queries";
 import { useShortcut } from "../lib/shortcuts";
 import { summarizeChecks, summarizeMerge, summarizeReviews, summarizeThreads, toneText, type Tone } from "../lib/status";
 import { ago, cn, plural } from "../lib/utils";
@@ -33,7 +33,8 @@ import { Files } from "./Files";
 import { StackMap } from "./StackMap";
 import { CheckOutBanner } from "./CheckOutBanner";
 import { PullAgentActions, PullDiffControls, PullReview } from "../../components/PullReview";
-import { RequestChangesProvider } from "../../components/RequestBotChanges";
+import { DescriptionActions } from "../../components/DescriptionActions";
+import { RequestChangesProvider, useCheckedOut } from "../../components/RequestBotChanges";
 import { usePullWorktree } from "../../lib/queries";
 import { Avatar, CopyButton, IconButton, scrollToSection, Skeleton, Tooltip } from "./ui";
 import { PullClosed, PullDraft, PullMerged, PullOpen, StatePill } from "../../components/PullIcons";
@@ -542,7 +543,7 @@ function ReviewerFaces({ pull }: { pull: PullDetail }) {
 
 /**
  * The description, cut short when long. Where the signed-in user may, a pencil edits its Markdown in
- * place: ⌘↩ saves, Esc cancels.
+ * place: ⌘↩ saves, Esc cancels. An agent on its worktree can be asked to bring it up to date.
  */
 function Description({ pull }: { pull: PullDetail }) {
   const body = pull.body.replace(/<!--[\s\S]*?-->/g, "").trim();
@@ -550,6 +551,15 @@ function Description({ pull }: { pull: PullDetail }) {
   const [expanded, setExpanded] = useState(false);
   const [editing, setEditing] = useState(false);
   const edit = useEditPull(pull);
+  const worktree = useCheckedOut();
+  const actions = pull.canEdit && (
+    <DescriptionActions
+      onEdit={() => setEditing(true)}
+      worktree={pull.state === "open" ? worktree : undefined}
+      pull={pull.url}
+      onUpdated={() => rereadPull(pull)}
+    />
+  );
   if (editing)
     return (
       <DescriptionEditor
@@ -564,16 +574,10 @@ function Description({ pull }: { pull: PullDetail }) {
   return (
     <section>
       <div className="group/description relative rounded-lg border border-border-subtle bg-bg-raised p-4">
-        {pull.canEdit && (
-          <span className="absolute top-2 right-2 z-10 opacity-0 group-hover/description:opacity-100 focus-within:opacity-100">
-            <IconButton label="Edit the description" onClick={() => setEditing(true)}>
-              <Pencil size={14} />
-            </IconButton>
-          </span>
-        )}
         {body ? (
           <>
             <div className={cn(long && !expanded && "max-h-72 overflow-hidden")}>
+              {actions}
               {/* Just edited, it shows from its Markdown until GitHub renders it. */}
               {pull.bodyHtml ? <Html html={pull.bodyHtml} className="text-fg-muted" /> : <Markdown text={body} className="text-fg-muted" />}
             </div>
@@ -591,7 +595,10 @@ function Description({ pull }: { pull: PullDetail }) {
             )}
           </>
         ) : (
-          <p className="text-[12.5px] text-fg-faint italic">No description.</p>
+          <div className="flow-root">
+            {actions}
+            <p className="text-[12.5px] text-fg-faint italic">No description.</p>
+          </div>
         )}
       </div>
       {edit.isError && <p className="selectable mt-1.5 text-[12px] text-del">Couldn't change the description: {edit.error.message ?? String(edit.error)}</p>}

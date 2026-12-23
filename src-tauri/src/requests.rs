@@ -1,5 +1,5 @@
-//! What the reviewer asks agents to do: review the branch, or address comments on it (implement
-//! them). A request names the agent, and the session once one takes it on: a running session is
+//! What the reviewer asks agents to do: review the branch, address comments on it (implement
+//! them), or bring its pull request's description up to date. A request names the agent, and the session once one takes it on: a running session is
 //! sent a prompt, or the reviewer copies one to paste into any agent, to run `piccolo guide
 //! --request <id>`, which claims the request for the session it runs in and prints the steps for
 //! its kind, and the agent says it's finished with `piccolo done`.
@@ -7,10 +7,12 @@
 //! unasked, too: `done` then records what it did.
 //!
 //! A session's role on the branch follows from what it was last asked: reviewers review, and the
-//! session building the branch, or asked to address comments, implements.
+//! session building the branch, or asked to address comments, implements. Being asked about the
+//! description doesn't change it.
 
 use crate::comments::{blocking, now_ms, sql, target_from_row, Store, Target};
 use crate::git::{self, Result};
+use crate::links;
 use crate::sessions::{self, Caller, Session};
 use rusqlite::{params, OptionalExtension, Row};
 use serde::Serialize;
@@ -30,7 +32,8 @@ pub(crate) const SCHEMA: &str = "
         started_at INTEGER,
         finished_at INTEGER,
         kind TEXT NOT NULL DEFAULT 'review',
-        threads TEXT
+        threads TEXT,
+        pull TEXT
     );
     CREATE INDEX IF NOT EXISTS review_requests_by_branch ON review_requests (repo, branch);";
 
@@ -48,6 +51,8 @@ pub enum Kind {
     Review,
     /// Address comments on the branch: change the code and answer them.
     Implement,
+    /// Check the pull request's description against the changes, and update it.
+    Describe,
 }
 
 impl Kind {
@@ -55,6 +60,15 @@ impl Kind {
         match self {
             Kind::Review => "review",
             Kind::Implement => "implement",
+            Kind::Describe => "describe",
+        }
+    }
+
+    fn from_str(kind: &str) -> Self {
+        match kind {
+            "implement" => Kind::Implement,
+            "describe" => Kind::Describe,
+            _ => Kind::Review,
         }
     }
 }
@@ -73,6 +87,8 @@ pub struct Request {
     pub head: Option<String>,
     /// The comments to address, for an implement request.
     pub threads: Vec<i64>,
+    /// The pull request on GitHub whose description to update; `None` for the local one.
+    pub pull: Option<String>,
     pub requested_at: i64,
     /// When the agent took it on (`piccolo guide --request`).
     pub started_at: Option<i64>,
@@ -87,11 +103,12 @@ fn request_from_row(row: &Row) -> rusqlite::Result<Request> {
     let threads: Option<String> = row.get("threads")?;
     Ok(Request {
         id: row.get("id")?,
-        kind: if kind == "implement" { Kind::Implement } else { Kind::Review },
+        kind: Kind::from_str(&kind),
         agent: row.get("agent")?,
         session_id: row.get("session_id")?,
         head: row.get("head")?,
         threads: threads.unwrap_or_default().split_whitespace().filter_map(|id| id.parse().ok()).collect(),
+        pull: row.get("pull")?,
         requested_at: row.get("requested_at")?,
         started_at: row.get("started_at")?,
         finished_at: row.get("finished_at")?,
@@ -116,19 +133,37 @@ impl Store {
     /// Nothing is recorded when the prompt can't be handed over.
     pub fn ask(&self, target: &Target, kind: Kind, session: &Session, head: Option<&str>) -> Result<Request> {
         let (request, text) = self.prepare(target, kind, &session.agent, Some(&session.id), head)?;
-        if let Err(e) = sessions::deliver(session, &text) {
-            self.cancel_request(request.id)?;
-            return Err(e);
-        }
+        self.hand_over(&request, session, &text)?;
         self.mark_seen(&session.id, &request.threads)?;
         Ok(request)
+    }
+
+    /// Asks `session` to check the description of `target`'s pull request against its changes and
+    /// update it: the one on GitHub at `pull`, else the local one.
+    pub fn ask_to_describe(&self, target: &Target, session: &Session, head: Option<&str>, pull: Option<&str>) -> Result<Request> {
+        let request = self.add_describe_request(target, session, head, pull)?;
+        self.hand_over(&request, session, &prompt(&request, &self.title(target)?, false))?;
+        Ok(request)
+    }
+
+    fn add_describe_request(&self, target: &Target, session: &Session, head: Option<&str>, pull: Option<&str>) -> Result<Request> {
+        // It ends up in the commands the agent is told to run.
+        let pull = pull.map(|url| links::parse_pull_url(url).map(|p| p.url()).ok_or_else(|| format!("not a pull request on GitHub: {url}"))).transpose()?;
+        let request = self.add_request(target, Kind::Describe, &session.agent, Some(&session.id), head, &[])?;
+        sql(self.conn.execute("UPDATE review_requests SET pull = ?2 WHERE id = ?1", params![request.id, pull]))?;
+        self.request(request.id)
+    }
+
+    /// Sends `session` the prompt for `request`, which is withdrawn when that fails.
+    fn hand_over(&self, request: &Request, session: &Session, text: &str) -> Result<()> {
+        sessions::deliver(session, text).or_else(|e| self.cancel_request(request.id).and(Err(e)))
     }
 
     /// Records a request to `agent` (in `session`, when it's running) for `kind` of work, and
     /// returns it with the prompt that hands it over.
     fn prepare(&self, target: &Target, kind: Kind, agent: &str, session: Option<&str>, head: Option<&str>) -> Result<(Request, String)> {
         let threads = match kind {
-            Kind::Review => Vec::new(),
+            Kind::Review | Kind::Describe => Vec::new(),
             Kind::Implement => self.comments_to_send(target, session)?,
         };
         if kind == Kind::Implement && threads.is_empty() {
@@ -350,6 +385,7 @@ fn prompt(request: &Request, title: &str, again: bool) -> String {
         (Kind::Review, _) => "review its pull request in Piccolo".to_string(),
         (Kind::Implement, 1) => "address a review comment on its pull request in Piccolo".to_string(),
         (Kind::Implement, n) => format!("address {n} review comments on its pull request in Piccolo"),
+        (Kind::Describe, _) => "review its pull request's description, and update it where it no longer fits the changes".to_string(),
     };
     format!("{title}: {task}. Run `piccolo guide --request {}` and follow the steps it prints.", request.id)
 }
@@ -364,14 +400,30 @@ fn head_of(path: &str) -> Option<String> {
 
 /// Asks the session `session` working on the worktree at `path` for `kind` of work.
 async fn ask(path: String, kind: Kind, session: String) -> Result<Request> {
+    with_session(path, session, move |store, target, session, head| store.ask(target, kind, session, head)).await
+}
+
+/// Runs `ask` with the session `session` working on the worktree at `path`, and the commit that's at.
+async fn with_session(
+    path: String,
+    session: String,
+    ask: impl FnOnce(&Store, &Target, &Session, Option<&str>) -> Result<Request> + Send + 'static,
+) -> Result<Request> {
     blocking(move || {
         let store = Store::open()?;
         let target = Target::of(Path::new(&path))?;
         let sessions = sessions::sessions_of(&store, &path)?;
         let session = sessions.iter().find(|s| s.id == session).ok_or("That session isn't running any more")?;
-        store.ask(&target, kind, session, head_of(&path).as_deref())
+        ask(&store, &target, session, head_of(&path).as_deref())
     })
     .await
+}
+
+/// Asks the session `session` to check the description of the pull request of the worktree at
+/// `path` and update it: the one on GitHub at `pull`, else the local one.
+#[tauri::command]
+pub async fn request_description(path: String, session: String, pull: Option<String>) -> Result<Request> {
+    with_session(path, session, move |store, target, session, head| store.ask_to_describe(target, session, head, pull.as_deref())).await
 }
 
 /// Asks the session `session` for a review of the worktree at `path`.
@@ -504,6 +556,30 @@ mod tests {
         let never = store.add_request(&target, Kind::Review, "codex", Some("thread-1"), None, &[]).unwrap();
         store.stop_request(never.id).unwrap();
         assert!(store.request(never.id).is_err());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn asks_to_update_a_description() {
+        let (root, wt, store) = fixture("requests-describe");
+        let target = Target::of(&wt).unwrap();
+        let session = Session::for_test("claude-1", true, Some(true), true);
+
+        // The link is kept as GitHub's own, and nothing else is taken for one.
+        let ask = |pull| store.add_describe_request(&target, &session, None, pull);
+        let github = ask(Some("https://github.com/o/r/pull/7/?a=b")).unwrap();
+        assert_eq!((github.kind, github.pull.as_deref()), (Kind::Describe, Some("https://github.com/o/r/pull/7")));
+        assert!(ask(Some("https://example.com/`id`")).is_err());
+        assert_eq!(list(&store, &target).unwrap().len(), 1);
+        let text = prompt(&github, "Knight moves", false);
+        assert!(text.starts_with("Knight moves: review its pull request's description, and update it"), "{text}");
+
+        // It's finished by its id, and isn't taken for a review.
+        let done = store.finish_request(&target, Kind::Review, "claude", Some("claude-1"), Some(github.id)).unwrap();
+        assert_eq!((done.id, done.kind), (github.id, Kind::Describe));
+        assert!(store.previous_review(&target, "claude", Some("claude-1"), i64::MAX).unwrap().is_none());
+        assert_eq!(ask(None).unwrap().pull, None);
 
         std::fs::remove_dir_all(&root).unwrap();
     }

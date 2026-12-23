@@ -227,12 +227,13 @@ export type AgentSession = {
 };
 
 /**
- * What an agent was asked to do (src-tauri/src/requests.rs): review the branch, or address comments
- * on it. A session's role follows from the latest one it was asked.
+ * What an agent was asked to do (src-tauri/src/requests.rs): review the branch, address comments
+ * on it, or bring its pull request's description up to date. A session's role follows from the
+ * latest of the first two it was asked.
  */
 export type ReviewRequest = {
   id: number;
-  kind: "review" | "implement";
+  kind: "review" | "implement" | "describe";
   /** Who was asked: `claude`, `codex`, or another agent's name. */
   agent: string;
   /** The session doing it, once it took the request on. */
@@ -241,6 +242,8 @@ export type ReviewRequest = {
   head: string | null;
   /** The comments to address, for an implement request. */
   threads: number[];
+  /** For a describe request, the pull request on GitHub; `null` for the local one. */
+  pull: string | null;
   requestedAt: number;
   /** When the agent took it on; `null` while waiting for it to start. */
   startedAt: number | null;
