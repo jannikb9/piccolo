@@ -170,7 +170,7 @@ function StopButton({ request }: { request: ReviewRequest }) {
       label={
         request.kind === "implement"
           ? "Stop waiting: the comments can be sent again"
-          : request.startedAt === null
+          : request.startedAt === null || request.kind === "describe"
             ? "Withdraw the request"
             : "Stop waiting, and count it as done"
       }

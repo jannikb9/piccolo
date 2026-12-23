@@ -21,6 +21,9 @@ export function ago(ms: number, now = Date.now()): string {
   return time === "now" ? "just now" : `${time} ago`;
 }
 
+/** Whether two commit ids, whole or abbreviated, are the same commit. */
+export const sameCommit = (a: string | undefined, b: string) => !!a && (a.startsWith(b) || b.startsWith(a));
+
 /** An agent as it signs (`codex`, `claude`), as shown: "Codex". */
 export const agentLabel = (name: string) => capitalize(name);
 

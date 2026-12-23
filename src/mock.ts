@@ -810,8 +810,9 @@ export function mockRequestReview(_worktreePath: string, session: string): Promi
   return mockAsk("review", session, []);
 }
 
-export function mockRequestDescription(_worktreePath: string, session: string, pull: string | null): Promise<ReviewRequest> {
-  return mockAsk("describe", session, [], pull);
+export function mockRequestDescription(worktreePath: string, session: string, pull: string | null): Promise<ReviewRequest> {
+  const head = mockState.repos.flatMap((r) => r.worktrees).find((w) => w.path === worktreePath)?.head;
+  return mockAsk("describe", session, [], pull, head);
 }
 
 export function mockStopRequest(id: number): Promise<void> {
@@ -822,21 +823,21 @@ export function mockStopRequest(id: number): Promise<void> {
     if (request.kind === "implement" && request.sessionId) {
       for (const id of request.threads) delete seen[request.sessionId]?.[id];
     }
-    if (request.kind === "implement" || request.startedAt === null) mockRequests.splice(index, 1);
+    if (request.kind !== "review" || request.startedAt === null) mockRequests.splice(index, 1);
     else request.finishedAt = Date.now();
   }
   return delay(undefined);
 }
 
 /** `to` is `null` for a copied prompt, which any agent can take. */
-function mockAsk(kind: ReviewRequest["kind"], to: string | null, sent: number[], pull: string | null = null): Promise<ReviewRequest> {
+function mockAsk(kind: ReviewRequest["kind"], to: string | null, sent: number[], pull: string | null = null, head = "f00ba12"): Promise<ReviewRequest> {
   const session = mockSessionList.find((s) => s.id === to);
   const request: ReviewRequest = {
     id: Math.max(0, ...mockRequests.map((r) => r.id)) + 1,
     kind,
     agent: session?.agent ?? "agent",
     sessionId: session?.id ?? null,
-    head: "f00ba12",
+    head,
     threads: sent,
     pull,
     requestedAt: Date.now(),

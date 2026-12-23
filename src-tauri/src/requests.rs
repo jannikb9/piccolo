@@ -333,7 +333,8 @@ impl Store {
     /// Stops waiting for request `id`, for when its agent won't say it's done. A review the agent
     /// took on counts as finished now; one it never took on is withdrawn. A request to address
     /// comments is withdrawn either way, and its comments count as unsent again: stopping it is how
-    /// the same comments go out again, to the same session or another.
+    /// the same comments go out again, to the same session or another. One to update the description is
+    /// withdrawn, too: only one that was finished says the description fits the branch.
     pub fn stop_request(&self, id: i64) -> Result<()> {
         let request = self.request(id)?;
         if request.finished_at.is_some() {
@@ -345,7 +346,7 @@ impl Store {
             }
             return self.cancel_request(id);
         }
-        if request.started_at.is_none() {
+        if request.started_at.is_none() || request.kind == Kind::Describe {
             return self.cancel_request(id);
         }
         sql(self.conn.execute("UPDATE review_requests SET finished_at = ?2 WHERE id = ?1", params![id, now_ms()]))?;
@@ -579,7 +580,13 @@ mod tests {
         let done = store.finish_request(&target, Kind::Review, "claude", Some("claude-1"), Some(github.id)).unwrap();
         assert_eq!((done.id, done.kind), (github.id, Kind::Describe));
         assert!(store.previous_review(&target, "claude", Some("claude-1"), i64::MAX).unwrap().is_none());
-        assert_eq!(ask(None).unwrap().pull, None);
+
+        // Stopped, it doesn't count as done, even when the agent took it on.
+        let stopped = ask(None).unwrap();
+        assert_eq!(stopped.pull, None);
+        store.start_request(&target, stopped.id, None).unwrap();
+        store.stop_request(stopped.id).unwrap();
+        assert!(store.request(stopped.id).is_err());
 
         std::fs::remove_dir_all(&root).unwrap();
     }

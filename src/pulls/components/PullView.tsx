@@ -36,6 +36,7 @@ import { PullAgentActions, PullDiffControls, PullReview } from "../../components
 import { DescriptionActions } from "../../components/DescriptionActions";
 import { RequestChangesProvider, useCheckedOut } from "../../components/RequestBotChanges";
 import { usePullWorktree } from "../../lib/queries";
+import { sameCommit } from "../../lib/utils";
 import { Avatar, CopyButton, IconButton, scrollToSection, Skeleton, Tooltip } from "./ui";
 import { PullClosed, PullDraft, PullMerged, PullOpen, StatePill } from "../../components/PullIcons";
 
@@ -424,9 +425,6 @@ function Title({ pull }: { pull: PullDetail }) {
     </div>
   );
 }
-
-/** Whether two commit ids, whole or abbreviated, are the same commit. */
-const sameCommit = (a: string | undefined, b: string) => !!a && (a.startsWith(b) || b.startsWith(a));
 
 /** "just now", "40s ago", "5m ago". */
 const sinceText = (at: number, now = Date.now()) => {

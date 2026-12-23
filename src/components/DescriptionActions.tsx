@@ -1,7 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { LoaderCircle, Pencil } from "lucide-react";
+import { Check, LoaderCircle, Pencil } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { queryClient, useRequestDescription } from "../lib/queries";
+import { ago, agentLabel, sameCommit } from "../lib/utils";
 import { IconButton, Tooltip } from "../pulls/components/ui";
 import type { Worktree } from "../types";
 import { AgentIcon } from "./AgentIcon";
@@ -40,7 +41,10 @@ export function DescriptionActions({
   );
 }
 
-/** Asks the session building the branch, else another connected one, to check the description against the changes; nothing without one. */
+/**
+ * Asks the session building the branch, else another connected one, to check the description against the changes; nothing without one.
+ * Once it's done, it says so until the branch has another commit.
+ */
 function UpdateButton({ worktree, pull, onUpdated }: { worktree: Worktree; pull: string | null; onUpdated?: () => void }) {
   const { activity, current, author, requestOf } = useAgents(worktree);
   const ask = useRequestDescription(worktree, pull);
@@ -58,6 +62,17 @@ function UpdateButton({ worktree, pull, onUpdated }: { worktree: Worktree; pull:
 
   const session = asked ?? author ?? current.find((s) => s.reachable);
   if (!session) return null;
+  // Newest first. One that was stopped is gone, so it doesn't count.
+  const done = activity.requests.find((r) => r.kind === "describe" && !isUnderway(r));
+  if (!updating && done?.head && sameCommit(done.head, worktree.head))
+    return (
+      <Tooltip label={`${agentLabel(done.agent)} checked the description against the changes ${ago(done.finishedAt!)}. You can ask again once there are new commits`}>
+        <span className="flex h-6 items-center gap-1 px-1 text-[12px] text-fg-subtle">
+          <Check className="size-3.5" />
+          Updated
+        </span>
+      </Tooltip>
+    );
   const last = requestOf(session);
   const busy = !updating && !!last && isUnderway(last);
   const name = sessionName(session);
