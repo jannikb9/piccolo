@@ -46,7 +46,8 @@ function Layout() {
         collapsible
         onResize={sidebar.onResize}
         defaultSize={248}
-        minSize={200}
+        // The titlebar buttons clear the traffic lights.
+        minSize={220}
         maxSize={420}
         groupResizeBehavior="preserve-pixel-size"
       >
