@@ -1,5 +1,4 @@
 import { Extension, InputRule, type Editor } from "@tiptap/core";
-import { Markdown } from "@tiptap/markdown";
 import { TextSelection } from "@tiptap/pm/state";
 import { EditorContent, useEditor } from "@tiptap/react";
 import { HardBreak } from "@tiptap/extension-hard-break";
@@ -8,6 +7,7 @@ import { TableKit } from "@tiptap/extension-table";
 import { Placeholder } from "@tiptap/extensions";
 import StarterKit from "@tiptap/starter-kit";
 import { useEffect, useRef } from "react";
+import { CommentLink, CommentMarkdown } from "../lib/commentMarkdown";
 import { cn } from "../lib/utils";
 
 /** A table's header row typed as Markdown: `| Name | Value |`. */
@@ -250,11 +250,11 @@ export function MarkdownEditor({
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
-        // Markdown has no underline; headings and line breaks get their own versions below.
+        // Markdown has no underline; headings, line breaks and links get their own versions below.
         underline: false,
         heading: false,
         hardBreak: false,
-        link: { openOnClick: false, autolink: true, linkOnPaste: true, defaultProtocol: "https" },
+        link: false,
       }),
       // Headings show as a bold line, like in a posted comment, and "# " doesn't make one: a
       // comment isn't a document. Ones already in a comment still survive an edit.
@@ -276,7 +276,8 @@ export function MarkdownEditor({
       CodeFences,
       SeparatorAfterBreak,
       Placeholder.configure({ placeholder }),
-      Markdown.configure({ markedOptions: { gfm: true, breaks: true } }),
+      CommentLink,
+      CommentMarkdown,
     ],
     content: value,
     contentType: "markdown",
