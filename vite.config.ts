@@ -3,7 +3,7 @@ import process from "node:process";
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import mutations from "./src/pulls/lib/mutations.json";
+import mutations from "./src/pulls/lib/mutations.json" with { type: "json" };
 
 const host = process.env.TAURI_DEV_HOST;
 
