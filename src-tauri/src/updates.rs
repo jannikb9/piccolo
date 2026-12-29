@@ -1,17 +1,29 @@
 //! Updates from GitHub releases. scripts/release.sh attaches a signed `Piccolo.app.tar.gz` and a
 //! `latest.json` to each release; the app checks the latest release's `latest.json`, offers the
 //! update with the changelog it carries, then downloads, installs and restarts.
+//!
+//! Downloading and installing are two commands, so the interface has to ask for the restart: when
+//! the page is reloaded during a download, that ends without one.
 
 use crate::git::Result;
 use serde::Serialize;
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, State};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
-/// The update the last check found, for `install_update`.
+/// How long the server may send nothing. A slow download may take as long as it needs.
+const STALLED: Duration = Duration::from_secs(30);
+
 #[derive(Default)]
-pub struct PendingUpdate(Mutex<Option<Update>>);
+pub struct Updates {
+    /// The update the last check found, for `download_update`.
+    found: Mutex<Option<Update>>,
+    /// The downloaded update and its verified bytes. `install_update` takes them out, so they can't
+    /// be installed twice.
+    downloaded: Mutex<Option<(Update, Vec<u8>)>>,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,19 +36,22 @@ pub struct AvailableUpdate {
 
 /// The newer version on GitHub, if there is one.
 #[tauri::command]
-pub async fn check_update(app: AppHandle, pending: State<'_, PendingUpdate>) -> Result<Option<AvailableUpdate>> {
+pub async fn check_update(app: AppHandle, updates: State<'_, Updates>) -> Result<Option<AvailableUpdate>> {
     let update = app
-        .updater()
-        .map_err(|e| e.to_string())?
+        .updater_builder()
+        // The download uses these too. Not `.timeout()`: it limits a whole download, however well it's going.
+        .configure_client(|client| client.connect_timeout(STALLED).read_timeout(STALLED))
+        .build()
+        .map_err(describe)?
         .check()
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(describe)?;
     let available = update.as_ref().map(|u| AvailableUpdate {
         version: u.version.clone(),
         current_version: u.current_version.clone(),
         changelog: u.body.clone().unwrap_or_default(),
     });
-    *pending.0.lock().unwrap() = update;
+    *updates.found.lock().unwrap() = update;
     Ok(available)
 }
 
@@ -48,18 +63,14 @@ pub struct DownloadProgress {
     total: Option<u64>,
 }
 
-/// Downloads and installs the update the last check found, then restarts into it.
+/// Downloads the update the last check found and verifies its signature, for `install_update`.
 #[tauri::command]
-pub async fn install_update(
-    app: AppHandle,
-    pending: State<'_, PendingUpdate>,
-    on_progress: Channel<DownloadProgress>,
-) -> Result<()> {
+pub async fn download_update(updates: State<'_, Updates>, on_progress: Channel<DownloadProgress>) -> Result<()> {
     // A copy, so "Try again" works after a failed download.
-    let update = pending.0.lock().unwrap().clone().ok_or("No update to install. Check for updates again.")?;
+    let update = updates.found.lock().unwrap().clone().ok_or("No update to download. Check for updates again.")?;
     let mut downloaded = 0;
-    update
-        .download_and_install(
+    let bytes = update
+        .download(
             |chunk, total| {
                 downloaded += chunk;
                 let _ = on_progress.send(DownloadProgress { downloaded, total });
@@ -67,6 +78,23 @@ pub async fn install_update(
             || {},
         )
         .await
-        .map_err(|e| e.to_string())?;
+        .map_err(describe)?;
+    *updates.downloaded.lock().unwrap() = Some((update, bytes));
+    Ok(())
+}
+
+/// Installs the downloaded update, then restarts into it.
+#[tauri::command]
+pub async fn install_update(app: AppHandle, updates: State<'_, Updates>) -> Result<()> {
+    let (update, bytes) =
+        updates.downloaded.lock().unwrap().take().ok_or("The update isn't downloaded, or is being installed already.")?;
+    update.install(bytes).map_err(describe)?;
     app.restart()
+}
+
+fn describe(e: Error) -> String {
+    match e {
+        Error::Reqwest(e) if e.is_timeout() => "GitHub stopped responding.".into(),
+        e => e.to_string(),
+    }
 }

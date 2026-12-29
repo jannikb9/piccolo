@@ -57,7 +57,7 @@ if [ -z "${TAURI_SIGNING_PRIVATE_KEY_PASSWORD+set}" ]; then
   echo
 fi
 export TAURI_SIGNING_PRIVATE_KEY_PASSWORD
-# A wrong passphrase fails now, not after the build.
+# A wrong passphrase or key fails now, not after the build or, worse, in the installed apps.
 check="$(mktemp -d)"
 echo "passphrase check" > "$check/file"
 if ! out="$(pnpm tauri signer sign -f "$key" "$check/file" 2>&1)"; then
@@ -67,6 +67,16 @@ if ! out="$(pnpm tauri signer sign -f "$key" "$check/file" 2>&1)"; then
   else
     printf 'Signing a test file with %s failed:\n%s\n' "$key" "$out" >&2
   fi
+  exit 1
+fi
+# A signature and a public key both name their key in bytes 2 to 10 of their second line.
+if ! node -e '
+  const id = (text) => Buffer.from(Buffer.from(text, "base64").toString().split("\n")[1] ?? "", "base64").subarray(2, 10).toString("hex");
+  const own = id(require("./src-tauri/tauri.conf.json").plugins.updater.pubkey);
+  process.exit(own && own === id(require("fs").readFileSync(process.argv[1], "utf8")) ? 0 : 1);
+' "$check/file.sig"; then
+  rm -rf "$check"
+  echo "$key doesn't belong to the public key in src-tauri/tauri.conf.json: installed apps would refuse the update." >&2
   exit 1
 fi
 rm -rf "$check"

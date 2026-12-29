@@ -36,6 +36,7 @@ import { PullAgentActions, PullDiffControls, PullReview } from "../../components
 import { DescriptionActions } from "../../components/DescriptionActions";
 import { RequestChangesProvider, useCheckedOut } from "../../components/RequestBotChanges";
 import { usePullWorktree } from "../../lib/queries";
+import { useUnsentText } from "../../lib/unsent";
 import { sameCommit } from "../../lib/utils";
 import { Avatar, CopyButton, IconButton, scrollToSection, Skeleton, Tooltip } from "./ui";
 import { PullClosed, PullDraft, PullMerged, PullOpen, StatePill } from "../../components/PullIcons";
@@ -205,6 +206,7 @@ export type Tab = "conversation" | "files";
 function HeaderTitle({ pull }: { pull: PullDetail }) {
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState(pull.title);
+  useUnsentText(editing && title !== pull.title);
   const edit = useEditPull(pull);
   const start = () => {
     setTitle(pull.title);
@@ -607,6 +609,7 @@ function Description({ pull }: { pull: PullDetail }) {
 /** The description's Markdown as GitHub has it, comments and all, in a plain field. */
 function DescriptionEditor({ body, onCancel, onSave }: { body: string; onCancel: () => void; onSave: (body: string) => void }) {
   const [text, setText] = useState(body);
+  useUnsentText(text !== body);
   return (
     <section
       className="space-y-2.5 rounded-lg border border-border-subtle bg-bg-raised p-4"

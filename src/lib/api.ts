@@ -8,6 +8,7 @@ import {
   mockAddThread,
   mockAttachmentData,
   mockCheckUpdate,
+  mockDownloadUpdate,
   mockInstallUpdate,
   mockInstallWorktrunk,
   mockWorktrunkStatus,
@@ -242,13 +243,16 @@ export const api = {
   /** The newest release on GitHub when it's newer than the running app. */
   checkUpdate: (): Promise<AvailableUpdate | null> => (isTauri ? invoke("check_update") : mockCheckUpdate()),
 
-  /** Downloads and installs the release `checkUpdate` found, then restarts the app into it. */
-  installUpdate: (onProgress: (progress: DownloadProgress) => void): Promise<void> => {
-    if (!isTauri) return mockInstallUpdate(onProgress);
+  /** Downloads the release `checkUpdate` found. */
+  downloadUpdate: (onProgress: (progress: DownloadProgress) => void): Promise<void> => {
+    if (!isTauri) return mockDownloadUpdate(onProgress);
     const channel = new Channel<DownloadProgress>();
     channel.onmessage = onProgress;
-    return invoke("install_update", { onProgress: channel });
+    return invoke("download_update", { onProgress: channel });
   },
+
+  /** Installs what `downloadUpdate` downloaded, then restarts the app into it. */
+  installUpdate: (): Promise<void> => (isTauri ? invoke("install_update") : mockInstallUpdate()),
 
   /** Whether worktrunk (`wt`), which Piccolo uses for creating and removing worktrees, is installed, and whether Homebrew is there to install it. */
   worktrunkStatus: (): Promise<WorktrunkStatus> => (isTauri ? invoke("worktrunk_status") : mockWorktrunkStatus()),

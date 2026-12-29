@@ -5,6 +5,10 @@ installed version when it offers an update, and the release's GitHub page shows 
 release needs a `## <version> — <date>` section before `scripts/release.sh` publishes it. Keep
 each entry on one line, as both show line breaks as they are.
 
+## 2.1.1 — 2026-12-29
+
+- **Updates don't get in the way**: a new version is offered once you're done writing, and no key you press as the offer opens can start it. A download that stalls says so and can be tried again, and reloading the window during one no longer restarts the app.
+
 ## 2.1.0 — 2026-12-22
 
 - **Agents answer review bots**: a review bot's comment on GitHub can be added to the changes you request. The agent addresses it with the rest, and replies to it on GitHub as well as in Piccolo. Settings takes the usernames of bots that review from a person's account.

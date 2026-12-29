@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import appIcon from "../../src-tauri/icons/128x128@2x.png";
 import { api, isTauri, onCheckForUpdates, showError, showInfo } from "../lib/api";
 import { formatReleaseDate, releasesSince } from "../lib/changelog";
+import { hasUnsentText } from "../lib/unsent";
 import type { AvailableUpdate } from "../types";
 import { Markdown } from "./Markdown";
 import { Button } from "./ui";
@@ -12,30 +13,54 @@ import { Button } from "./ui";
 const FIRST_CHECK_DELAY = 5_000;
 const CHECK_INTERVAL = 6 * 60 * 60 * 1000;
 
+/** How often an offer that has to wait looks whether it can show. */
+const RETRY_INTERVAL = 1000;
+
+/** `asked` when it answers Check for Updates…. */
+type Offer = { update: AvailableUpdate; asked: boolean };
+
+/**
+ * Whether an offer can show without getting in the way: never over another dialog, popover or menu,
+ * and one nobody asked for not while someone writes or has unsent text, which the restart would lose.
+ */
+function canShow(asked: boolean): boolean {
+  if (document.querySelector("[role=dialog], [role=alertdialog], [role=menu]")) return false;
+  return asked || !(document.activeElement?.closest("input, textarea, select, [contenteditable]") || hasUnsentText());
+}
+
 /**
  * Offers a new version with what changed since the running one. Checks a few seconds after
  * launch, then every few hours, and when Piccolo > Check for Updates… is chosen. "Later" doesn't
  * offer the same version again until the next launch, unless asked from the menu.
  */
 export function UpdateDialog() {
-  const [update, setUpdate] = useState<AvailableUpdate | null>(null);
+  const [offer, setOffer] = useState<Offer | null>(null);
   const [open, setOpen] = useState(false);
+  /** `open`, for the checks: they stop while it is, as a newer release would replace the one offered. */
+  const isOpen = useRef(false);
+  isOpen.current = open;
+  /** Checks under way. An offer waits for them, so that what it downloads is what it shows. */
+  const checks = useRef(0);
   /** The version "Later" was chosen for. */
   const declined = useRef<string | null>(null);
 
   useEffect(() => {
     // Development builds aren't releases; Check for Updates… still works there.
     if (isTauri && import.meta.env.DEV) return;
-    const check = () =>
+    const check = () => {
+      if (isOpen.current) return;
+      checks.current++;
       api
         .checkUpdate()
         .then((found) => {
           if (!found || found.version === declined.current) return;
-          setUpdate(found);
-          setOpen(true);
+          // One that was asked for and still waits stays that.
+          setOffer((waiting) => ({ update: found, asked: waiting?.asked ?? false }));
         })
         // Offline, or GitHub is down: try again next time.
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => checks.current--);
+    };
     const first = setTimeout(check, FIRST_CHECK_DELAY);
     const interval = setInterval(check, CHECK_INTERVAL);
     return () => {
@@ -47,11 +72,12 @@ export function UpdateDialog() {
   useEffect(
     () =>
       onCheckForUpdates(async () => {
+        if (isOpen.current) return;
+        checks.current++;
         try {
-          const found = await api.checkUpdate();
+          const found = await api.checkUpdate().finally(() => checks.current--);
           if (found) {
-            setUpdate(found);
-            setOpen(true);
+            setOffer({ update: found, asked: true });
           } else {
             await showInfo("You're up to date", `Piccolo ${await api.appVersion()} is the newest version.`);
           }
@@ -62,13 +88,26 @@ export function UpdateDialog() {
     [],
   );
 
-  if (!update) return null;
+  useEffect(() => {
+    if (!offer || open) return;
+    const show = () => {
+      if (checks.current === 0 && canShow(offer.asked)) setOpen(true);
+    };
+    show();
+    const timer = setInterval(show, RETRY_INTERVAL);
+    return () => clearInterval(timer);
+  }, [offer, open]);
+
+  if (!offer) return null;
+  const { update } = offer;
   return (
     <Dialog.Root
       open={open}
       onOpenChange={(next) => {
-        if (!next) declined.current = update.version;
-        setOpen(next);
+        if (next) return;
+        declined.current = update.version;
+        setOffer(null);
+        setOpen(false);
       }}
     >
       {/* Mounted per offer, so it starts fresh rather than in the last one's progress or error. */}
@@ -81,36 +120,54 @@ type Install =
   | { step: "offered" }
   /** `fraction` is `null` while the size is unknown. */
   | { step: "downloading"; fraction: number | null }
+  | { step: "installing" }
   | { step: "restarting" }
   | { step: "failed"; error: string };
 
 function UpdateContent({ update }: { update: AvailableUpdate }) {
   const [install, setInstall] = useState<Install>({ step: "offered" });
-  const busy = install.step === "downloading" || install.step === "restarting";
+  const busy = install.step !== "offered" && install.step !== "failed";
+  const content = useRef<HTMLDivElement>(null);
   const releases = useMemo(() => releasesSince(update.changelog, update.currentVersion), [update]);
 
-  const start = () => {
+  // The app's shortcuts listen on the window: keys stop short of it while the dialog is open, wherever
+  // the focus is. The dialog's own keys (Esc, Tab, a focused button's) are handled before this.
+  useEffect(() => {
+    const stop = (e: KeyboardEvent) => e.stopPropagation();
+    document.addEventListener("keydown", stop);
+    return () => document.removeEventListener("keydown", stop);
+  }, []);
+
+  const start = async () => {
+    // Off the button, which is about to be disabled.
+    content.current?.focus();
     setInstall({ step: "downloading", fraction: 0 });
-    api
-      .installUpdate(({ downloaded, total }) =>
+    try {
+      await api.downloadUpdate(({ downloaded, total }) =>
         setInstall({ step: "downloading", fraction: total ? Math.min(1, downloaded / total) : null }),
-      )
+      );
+      setInstall({ step: "installing" });
+      await api.installUpdate();
       // The app restarts once it's installed; in the browser build the promise resolves instead.
-      .then(() => setInstall({ step: "restarting" }))
-      .catch((e) => setInstall({ step: "failed", error: String(e) }));
+      setInstall({ step: "restarting" });
+    } catch (e) {
+      setInstall({ step: "failed", error: String(e) });
+    }
   };
 
   return (
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
       <Dialog.Content
+        ref={content}
         aria-describedby={undefined}
         // Closing mid-install would hide that the app is about to restart.
         onEscapeKeyDown={(e) => busy && e.preventDefault()}
         onInteractOutside={(e) => busy && e.preventDefault()}
+        // Not a button: a key pressed as it opens would choose it.
         onOpenAutoFocus={(e) => {
           e.preventDefault();
-          (e.currentTarget as HTMLElement).querySelector<HTMLElement>("[data-primary]")?.focus();
+          content.current?.focus();
         }}
         className="fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-64px)] w-[480px] max-w-[calc(100vw-32px)] -translate-x-1/2 -translate-y-1/2 flex-col rounded-xl border border-border bg-bg-raised shadow-2xl shadow-black/40 outline-none"
       >
@@ -152,7 +209,7 @@ function UpdateContent({ update }: { update: AvailableUpdate }) {
               Later
             </Button>
           </Dialog.Close>
-          <Button variant="primary" data-primary onClick={start} disabled={busy}>
+          <Button variant="primary" onClick={start} disabled={busy}>
             {install.step === "failed" ? "Try again" : "Update and restart"}
           </Button>
         </footer>
@@ -170,7 +227,7 @@ function Status({ install }: { install: Install }) {
       </p>
     );
   }
-  if (install.step === "restarting" || (install.step === "downloading" && install.fraction === 1)) {
+  if (install.step === "restarting" || install.step === "installing" || (install.step === "downloading" && install.fraction === 1)) {
     return <p className="text-[12px] text-fg-subtle">{install.step === "restarting" ? "Restarting…" : "Installing…"}</p>;
   }
   if (install.step !== "downloading") return null;

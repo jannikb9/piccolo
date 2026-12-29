@@ -1,5 +1,6 @@
 import { CircleAlert, LoaderCircle, Quote } from "lucide-react";
 import { createContext, useContext, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useUnsentText } from "../../lib/unsent";
 import { cleanBody } from "../lib/bots";
 import { useComment } from "../lib/queries";
 import type { Comment, PullDetail, Thread } from "../types";
@@ -18,6 +19,7 @@ const ConversationContext = createContext<Conversation | null>(null);
 /** The pull request whose comments are shown, and the comment being written on it. */
 export function ConversationProvider({ pull, children }: { pull: PullDetail; children: ReactNode }) {
   const [draft, setDraft] = useState("");
+  useUnsentText(!!draft.trim());
   const box = useRef<HTMLTextAreaElement>(null);
   return <ConversationContext.Provider value={{ pull, draft, setDraft, box }}>{children}</ConversationContext.Provider>;
 }
@@ -79,6 +81,7 @@ export function CommentBox() {
 export function ThreadReply({ thread }: { thread: Thread }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
+  useUnsentText(!!text.trim());
   if (!open)
     return (
       <button

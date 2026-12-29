@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { FileDiff, GitBranch, LoaderCircle, Pencil, Undo2, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { queryClient, useChangedFiles, useCommits, useCreateGithubPull, useEditLocalPull, useLocalPulls, useSetLocalPullClosed, useWorktreeOverview, type WorktreeEntry } from "../lib/queries";
+import { useUnsentText } from "../lib/unsent";
 import { agentLabel, ago, cn } from "../lib/utils";
 import { DiscussionIcon, GitHubMark, TabButton, type Tab } from "../pulls/components/PullView";
 import { CopyButton, IconButton, Skeleton, Tooltip } from "../pulls/components/ui";
@@ -265,6 +266,7 @@ function Description({ pull, worktree, onEdit }: { pull: LocalPull; worktree: Wo
 function EditForm({ pull, onDone }: { pull: LocalPull; onDone: () => void }) {
   const [title, setTitle] = useState(pull.title);
   const [body, setBody] = useState(pull.body);
+  useUnsentText(title !== pull.title || body !== pull.body);
   const edit = useEditLocalPull();
   const titleRef = useRef<HTMLInputElement>(null);
   useEffect(() => titleRef.current?.select(), []);

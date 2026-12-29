@@ -1044,10 +1044,11 @@ export function mockRemoveWorktree(path: string): Promise<void> {
 
 /**
  * `localStorage["mock-update"]` = "1" offers the newest version in CHANGELOG.md (as an update from
- * the one before it); the download takes a few seconds and ends in "Restarting…".
+ * the one before it); the download takes a few seconds and ends in "Restarting…". With "fail" it
+ * fails halfway.
  */
 export function mockCheckUpdate(): Promise<AvailableUpdate | null> {
-  if (localStorage.getItem("mock-update") !== "1") return delay(null);
+  if (!["1", "fail"].includes(localStorage.getItem("mock-update") ?? "")) return delay(null);
   const [version, previous] = [...changelog.matchAll(/^## (\S+)/gm)].map((m) => m[1]);
   return delay({ version, currentVersion: previous ?? "0.0.0", changelog: changelog.slice(changelog.search(/^## /m)) });
 }
@@ -1070,17 +1071,21 @@ export function mockInstallWorktrunk(): Promise<void> {
   );
 }
 
-export function mockInstallUpdate(onProgress: (progress: DownloadProgress) => void): Promise<void> {
+export function mockDownloadUpdate(onProgress: (progress: DownloadProgress) => void): Promise<void> {
   const total = 14_000_000;
-  return new Promise((resolve) => {
+  const fails = localStorage.getItem("mock-update") === "fail";
+  return new Promise((resolve, reject) => {
     let downloaded = 0;
     const timer = setInterval(() => {
       downloaded = Math.min(total, downloaded + 700_000);
       onProgress({ downloaded, total });
-      if (downloaded === total) {
-        clearInterval(timer);
-        setTimeout(resolve, 600);
-      }
+      const failed = fails && downloaded >= total / 2;
+      if (!failed && downloaded < total) return;
+      clearInterval(timer);
+      if (failed) reject("GitHub stopped responding.");
+      else resolve();
     }, 120);
   });
 }
+
+export const mockInstallUpdate = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 600));

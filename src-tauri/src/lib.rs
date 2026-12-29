@@ -21,7 +21,7 @@ mod worktrunk;
 
 use repos::Repos;
 use tauri::Manager;
-use updates::PendingUpdate;
+use updates::Updates;
 use watch::Watchers;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -35,7 +35,7 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
-        .manage(PendingUpdate::default())
+        .manage(Updates::default())
         .manage(links::PendingLinks::default())
         .setup(|app| {
             menu::install(app)?;
@@ -93,6 +93,7 @@ pub fn run() {
             navigate::find_symbol,
             navigate::file_text,
             updates::check_update,
+            updates::download_update,
             updates::install_update,
             worktrunk::worktrunk_status,
             worktrunk::install_worktrunk,
