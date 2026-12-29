@@ -19,7 +19,9 @@ Piccolo is a free, open-source macOS app for reviewing AI-written code before it
 
 It works with **Claude Code** and **Codex** out of the box, and with Cursor, Gemini CLI, GitHub Copilot, OpenCode or any other agent that can run a shell command.
 
-https://github.com/user-attachments/assets/0fb8278a-aa4b-4e97-a891-ce1ced5846e7
+<p align="center">
+  <a href="docs/piccolo.mp4"><img src="docs/piccolo.webp" alt="A short video: coding agents open local pull requests in Piccolo, you comment on a line that’s wrong, Claude fixes it and replies, and you create the pull request on GitHub."></a>
+</p>
 
 ## Why review locally?
 

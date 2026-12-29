@@ -1,5 +1,5 @@
 // The README demo (`?demo` in a plain browser). Replaces the placeholder data with the story in
-// story.ts and GitHub with github.ts, draws the window's traffic lights and a pointer, and exposes
+// story.ts and GitHub with github.ts, draws the window's traffic lights, and exposes
 // `window.demo`: what Claude and GitHub do, for scripts/demo/record.mjs to call while it plays the
 // reviewer.
 import { structuredPatch } from "diff";
@@ -16,14 +16,14 @@ import {
   COMMITS,
   FILES,
   GITHUB,
-  OTHER_FILE,
-  OTHER_WORKTREE,
+  OTHER_PULLS,
   PULL,
   REPO,
   REVIEWER_COMMENT,
   SESSION_TITLE,
   UNCHANGED_FILES,
   WORKTREE,
+  worktreeOf,
 } from "./story";
 
 const minutesAgo = (m: number) => Date.now() - m * 60_000;
@@ -74,7 +74,7 @@ const repo: Repo = {
   worktrees: [
     worktree(REPO, "main", 60 * 26, true),
     worktree(WORKTREE, BRANCH, 2),
-    worktree(OTHER_WORKTREE, "feat/flip-board", 60 * 3),
+    ...OTHER_PULLS.map((p) => worktree(worktreeOf(p.branch), p.branch, p.minutes)),
   ],
 };
 
@@ -85,13 +85,15 @@ for (const record of [mockState.files, mockState.pullRequests, mockState.commitL
 }
 mockState.merged.clear();
 mockState.repos.push(repo);
-// Claude opened the knight moves as a local pull request just now, and the flip as another.
+// Claude opened the knight moves as a local pull request just now; other agents opened theirs before.
 mockState.localPulls.push(
   { id: 1, repo: REPO, branch: BRANCH, title: PULL.title, body: PULL.body, authorName: "claude", sessionId: null, closed: false, createdAt: minutesAgo(0), updatedAt: minutesAgo(0) },
-  { id: 2, repo: REPO, branch: "feat/flip-board", title: "Flip the board when playing black", body: "", authorName: "claude", sessionId: null, closed: false, createdAt: minutesAgo(60 * 3), updatedAt: minutesAgo(60 * 3) },
+  ...OTHER_PULLS.map((p, i) => {
+    const at = minutesAgo(p.minutes);
+    return { id: i + 2, repo: REPO, branch: p.branch, title: p.title, body: "", authorName: p.agent, sessionId: null, closed: false, createdAt: at, updatedAt: at };
+  }),
 );
-mockState.files[OTHER_WORKTREE] = [patchFile(OTHER_FILE.path, OTHER_FILE.main, OTHER_FILE.v1)];
-mockState.commitLog[OTHER_WORKTREE] = [["Flip the board when playing black", "You", 60 * 3]];
+for (const p of OTHER_PULLS) mockState.commitLog[worktreeOf(p.branch)] = [[p.title, "You", p.minutes]];
 mockState.sessionsWorktree = WORKTREE;
 mockState.sessionOfAgent.claude = "claude";
 mockState.pullUrl = () => `https://github.com/${GITHUB.repo}/pull/${GITHUB.number}`;
@@ -195,60 +197,7 @@ declare global {
 window.demo = demo;
 
 // The window's traffic lights, which the desktop app gets from macOS.
-document.documentElement.dataset.demo = "";
 const lights = document.createElement("div");
 lights.className = "demo-traffic-lights";
 lights.innerHTML = "<span></span><span></span><span></span>";
 document.body.append(lights);
-
-// A pointer that follows the mouse, since screen captures don't include one. Like macOS's, it
-// hides while typing.
-const pointer = document.createElement("div");
-pointer.className = "demo-pointer";
-pointer.innerHTML = `<svg viewBox="0 0 24 24" width="24" height="24"><path d="M5.5 3.2v15.9l4.2-4 2.7 6.3 2.6-1.1-2.7-6.2h5.9z" fill="#000" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>`;
-document.body.append(pointer);
-const options = { capture: true };
-window.addEventListener("mousemove", (e) => {
-  pointer.style.translate = `${e.clientX}px ${e.clientY}px`;
-  pointer.classList.remove("hidden");
-}, options);
-window.addEventListener("mousedown", (e) => {
-  pointer.classList.add("pressed");
-  const ring = document.createElement("div");
-  ring.className = "demo-click";
-  ring.style.left = `${e.clientX}px`;
-  ring.style.top = `${e.clientY}px`;
-  ring.addEventListener("animationend", () => ring.remove());
-  document.body.append(ring);
-}, options);
-window.addEventListener("mouseup", () => pointer.classList.remove("pressed"), options);
-
-// An outline around what the reviewer is about to use, for the recorder to point things out
-// without moving the camera.
-declare global {
-  interface Window {
-    demoHighlight: (box: { x: number; y: number; width: number; height: number }, ms: number, warn?: boolean) => void;
-    demoUnhighlight: () => void;
-  }
-}
-/** Fades `outline` out and removes it. */
-function fadeOut(outline: HTMLElement) {
-  if (outline.classList.contains("out")) return;
-  outline.classList.add("out");
-  outline.addEventListener("animationend", () => outline.remove());
-}
-window.demoHighlight = ({ x, y, width, height }, ms, warn = false) => {
-  const outline = document.createElement("div");
-  outline.className = warn ? "demo-highlight warn" : "demo-highlight";
-  Object.assign(outline.style, { left: `${x - 5}px`, top: `${y - 5}px`, width: `${width + 10}px`, height: `${height + 10}px` });
-  document.body.append(outline);
-  setTimeout(() => fadeOut(outline), ms);
-};
-/** The outline sits where its target was: it goes before a click that makes the target change. */
-window.demoUnhighlight = () => {
-  for (const outline of document.querySelectorAll<HTMLElement>(".demo-highlight")) fadeOut(outline);
-};
-window.addEventListener("keydown", (e) => {
-  // ⌘ alone is held for ⌘-click, not typed.
-  if (!["Meta", "Shift", "Alt", "Control"].includes(e.key)) pointer.classList.add("hidden");
-}, options);

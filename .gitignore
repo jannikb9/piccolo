@@ -22,6 +22,3 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
-
-# The demo video (`pnpm demo`); the README plays a copy uploaded to GitHub.
-docs/Piccolo.Demo.mp4

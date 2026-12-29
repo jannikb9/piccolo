@@ -1,14 +1,21 @@
 // What happens in the README demo: Claude has added knight moves to a chess engine and opened a
 // local pull request. The reviewer reads the diff and comments on a bug (a knight can land on its
-// own pieces), requests changes, and Claude fixes it and replies. The reviewer checks just that
-// fix, resolves the comment and creates the pull request on GitHub. Kept small and plain so someone
+// own pieces), requests changes, and Claude fixes it and replies. The reviewer
+// resolves the comment and creates the pull request on GitHub. Kept small and plain so someone
 // seeing it for the first time can follow the code and the comment.
 
 export const REPO = "~/code/chess";
 export const WORKTREE = `${REPO}/chess.knight-moves`;
 export const BRANCH = "feat/knight-moves";
-/** Another worktree, for a sidebar that looks lived in. */
-export const OTHER_WORKTREE = `${REPO}/chess.flip-board`;
+/** What other agents opened, minutes ago: the sidebar's rows below the story's pull request. */
+export const OTHER_PULLS: { title: string; branch: string; agent: "claude" | "codex"; minutes: number }[] = [
+  { title: "Flip the board for black", branch: "feat/flip-board", agent: "codex", minutes: 2 },
+  { title: "Undo the last move", branch: "feat/undo", agent: "claude", minutes: 4 },
+  { title: "Detect stalemate", branch: "feat/stalemate", agent: "claude", minutes: 7 },
+  { title: "Add a chess clock", branch: "feat/clock", agent: "codex", minutes: 11 },
+  { title: "Export games as PGN", branch: "feat/pgn", agent: "claude", minutes: 16 },
+];
+export const worktreeOf = (branch: string) => `${REPO}/chess.${branch.split("/").pop()}`;
 
 export const SESSION_TITLE = "Add knight moves";
 
@@ -126,26 +133,12 @@ export const UNCHANGED_FILES: Record<string, string> = {
   ),
 };
 
-/** What the other worktree changes. */
-export const OTHER_FILE = {
-  path: "src/ui/flip.ts",
-  main: "",
-  v1: lines(
-    'import type { Square } from "../board";',
-    "",
-    "/** The square seen from the other side of the board, for playing black. */",
-    "export function flip(square: Square): Square {",
-    "  return `${\"hgfedcba\"[\"abcdefgh\".indexOf(square[0])]}${9 - Number(square[1])}`;",
-    "}",
-  ),
-};
-
 /** What the reviewer types, on which line of v1, and the line it sits on after Claude's changes. */
 export const REVIEWER_COMMENT = {
   path: "src/moves/knight.ts",
   line: 14,
   v2: [16, 16] as [number, number],
-  body: "A knight can land on its own pieces here. Skip those squares.",
+  body: "A knight can land on its own pieces here.",
 };
 
 /** Claude's answer to it. */
