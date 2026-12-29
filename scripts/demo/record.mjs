@@ -16,7 +16,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
 import { createServer } from "vite";
-import { compositorPage, NARROW, OUT, WIDE } from "./compose.mjs";
+import { compositorPage, MOVE, NARROW, OUT, WIDE } from "./compose.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const MP4 = path.join(ROOT, "docs/piccolo.mp4");
@@ -68,7 +68,7 @@ async function openApp(view, scale) {
   /** Takes the pointer off the page's controls. */
   const away = () => page.mouse.move(view.width - 3, view.height - 3);
   const settle = (ms = 350) => page.waitForTimeout(ms);
-  return {
+  const app = {
     page, line, box, agent, button, away, settle,
     async still(name) {
       const file = `${name}.png`;
@@ -90,6 +90,7 @@ async function openApp(view, scale) {
     },
     addButton: diff.locator("[data-utility-button]"),
     commentButton: page.getByRole("button", { name: "Comment", exact: true }),
+    resolveButton: page.getByRole("button", { name: "Resolve", exact: true }).first(),
     async fix() {
       await agent("claudeFixes");
       // The file is two lines longer once the fix is in.
@@ -101,7 +102,23 @@ async function openApp(view, scale) {
       await agent("claudeDone");
       await settle();
     },
+    /** The whole review at once, up to Claude's answer. */
+    async reviewed() {
+      await app.openFiles();
+      await app.startComment();
+      await app.addButton.click();
+      await page.keyboard.type(COMMENT);
+      await app.commentButton.click();
+      await settle();
+      await button(/^Request changes/).click();
+      await agent("claudeWorks");
+      await app.fix();
+      await app.reply();
+      await away();
+      await settle();
+    },
   };
+  return app;
 }
 
 /** The whole window, with the agents' pull requests in the sidebar; then README's still. */
@@ -120,20 +137,62 @@ async function captureWide() {
     return [...list.children].map((e) => e.getBoundingClientRect()).filter((b) => b.height > 40).map(({ x, y, width, height }) => ({ x, y, w: width, h: height }));
   }, PULL_TITLE);
 
-  const still = await openApp({ width: 1200, height: 720 }, 2);
-  await still.openFiles();
-  await still.startComment();
-  await still.addButton.click();
-  await still.page.keyboard.type(COMMENT);
-  await still.commentButton.click();
-  await still.settle();
-  await still.button(/^Request changes/).click();
-  await still.agent("claudeWorks");
-  await still.fix();
-  await still.reply();
-  await still.away();
-  await still.settle();
-  await still.page.screenshot({ path: STILL, animations: "disabled" });
+  const review = await openApp({ width: 1200, height: 720 }, 2);
+  await review.reviewed();
+  await review.page.screenshot({ path: STILL, animations: "disabled" });
+}
+
+/**
+ * The reviewed pull request goes to GitHub, in the whole window: the sidebar's own animation of its
+ * row moving from Local to My pull requests (src/lib/listMotion.ts), stepped through a still at a time.
+ */
+async function captureMove() {
+  const app = await openApp(WIDE, 2);
+  await app.reviewed();
+  await app.resolveButton.click();
+  await app.away();
+  await app.settle();
+  await app.still("reviewed");
+  await app.place("createWide", app.page.getByText("Create on GitHub").first());
+  await app.place("sidebar", app.page.locator("#sidebar"));
+  // From here on animations stand still, and `step` takes them to a moment.
+  await app.page.evaluate(() => {
+    const running = [];
+    let now = 0;
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      const animation = animate.apply(this, args);
+      animation.pause();
+      running.push({ animation, from: now, done: false });
+      return animation;
+    };
+    window.step = async (ms) => {
+      now = ms;
+      for (const each of running) {
+        if (each.done) continue;
+        const at = ms - each.from;
+        if (at >= each.animation.effect.getComputedTiming().endTime) {
+          each.done = true;
+          each.animation.finish();
+        } else each.animation.currentTime = at;
+      }
+      // What follows an animation starts once it has finished.
+      await new Promise((resolve) => setTimeout(resolve));
+      return running.length;
+    };
+  });
+  await app.agent("published");
+  await app.page.getByText("Create on GitHub").first().click();
+  await app.away();
+  await app.page.getByText("Draft", { exact: true }).first().waitFor();
+  await app.settle(900);
+  const { x, y, w: width, h: height } = places.sidebar;
+  for (const [i, at] of MOVE.entries()) {
+    if (!(await app.page.evaluate((ms) => window.step(ms), at))) throw new Error("The sidebar didn't move");
+    await app.page.screenshot({ path: path.join(work, `move${i}.png`), clip: { x, y, width, height } });
+    stills[`move${i}`] = `move${i}.png`;
+  }
+  await app.still("onGitHub");
 }
 
 /** The review, in a narrow window that shows the diff large. */
@@ -185,19 +244,11 @@ async function captureNarrow() {
   await app.place("fix", app.line(16));
   await app.reply();
   await app.still("replied");
-  const resolve = app.page.getByRole("button", { name: "Resolve", exact: true }).first();
-  await app.place("resolve", resolve);
-  await resolve.click();
+  await app.place("resolve", app.resolveButton);
+  await app.resolveButton.click();
   await app.away();
   await app.settle();
   await app.still("resolved");
-  await app.place("create", app.page.getByText("Create on GitHub").first());
-  await app.agent("published");
-  await app.page.getByText("Create on GitHub").first().click();
-  await app.away();
-  await app.page.getByText("Draft", { exact: true }).first().waitFor();
-  await app.settle(900);
-  await app.still("created");
 }
 
 async function takeStills() {
@@ -205,7 +256,7 @@ async function takeStills() {
   await server.listen();
   browser = await chromium.launch();
   try {
-    await Promise.all([captureWide(), captureNarrow()]);
+    await Promise.all([captureWide(), captureNarrow(), captureMove()]);
   } finally {
     await browser.close();
     await server.close();

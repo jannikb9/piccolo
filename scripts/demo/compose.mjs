@@ -7,6 +7,12 @@ export const OUT = { width: 1920, height: 1080, fps: 60 };
 /** The app's window as the video first shows it, and the narrow one of the review (CSS pixels). */
 export const WIDE = { width: 1200, height: 640 };
 export const NARROW = { width: 740, height: 596 };
+/**
+ * The moments of the sidebar's animation there are stills of, in milliseconds: one for each of the
+ * video's frames. The row slides in a third of a second, too quick to follow in a video, so that
+ * part is slowed down; the tint where it lands plays at about its own pace.
+ */
+export const MOVE = Array.from({ length: 130 }, (_, i) => (i < 80 ? i * 5 : 400 + (i - 80) * 20));
 
 export function compositorPage(data) {
   return /* html */ `<!doctype html>
@@ -14,12 +20,12 @@ export function compositorPage(data) {
 <style>@font-face { font-family: Inter; src: url(/inter.woff2); font-weight: 100 900; }</style>
 <canvas width="${OUT.width}" height="${OUT.height}"></canvas>
 <script>
-(${film})(${JSON.stringify({ OUT, WIDE, NARROW, ...data })});
+(${film})(${JSON.stringify({ OUT, WIDE, NARROW, moves: MOVE.length, ...data })});
 </script>`;
 }
 
 /** Runs in the page. */
-function film({ OUT, WIDE, NARROW, stills, places, typed }) {
+function film({ OUT, WIDE, NARROW, moves, stills, places, typed }) {
   const GREEN = "#3fb950", INK = "#0d1117", WHITE = "#f0f6fc", GREY = "#8b949e", SIDEBAR = "#161b22";
   /** The names of the pull requests' cards go around this. */
   const DONE = "Your agents say they’re done.";
@@ -38,22 +44,22 @@ function film({ OUT, WIDE, NARROW, stills, places, typed }) {
   const T = {
     open: 0.9, cards: 1.75, window: 4.3, fly: 4.6, files: 8.55, review: 8.75,
     add: 12.35, type: 12.7, comment: 15.45, request: 17.25, fix: 18.75, scroll: 19.0, reply: 20.0,
-    resolve: 22.45, create: 23.75, close: 25.9,
+    resolve: 21.85, back: 22.35, create: 24.0, created: 24.15, move: 24.5, close: 27.4,
   };
-  window.duration = 28.6;
+  window.duration = 30.1;
   const TYPE_RATE = 19;
 
   /** Headlines over the wide window, then beside the narrow one: from, to, lines. */
   const ABOVE = [
     [5.0, 6.75, "Each one opens a local pull request."],
     [6.95, 8.7, "Nothing is pushed until you’ve read it."],
+    [22.85, 27.4, "Then create it on GitHub."],
   ];
   const BESIDE = [
     [9.3, 11.35, ["Read it like", "any pull", "request."]],
     [11.55, 16.0, ["Comment on", "the line", "that’s wrong."]],
     [16.2, 18.35, ["Send it back", "to your", "agent."]],
-    [18.55, 21.6, ["It fixes the", "code and", "replies."]],
-    [21.8, 25.6, ["Then create", "it on", "GitHub."]],
+    [18.55, 22.4, ["It fixes the", "code and", "replies."]],
   ];
 
   /** What the narrow window shows from when on. Changes of the page fade into each other. */
@@ -62,7 +68,7 @@ function film({ OUT, WIDE, NARROW, stills, places, typed }) {
     ...Array.from({ length: typed }, (_, i) => [T.type + i / TYPE_RATE, "typed" + (i + 1), 0]),
     [T.comment + 0.05, "commented"], [T.request + 0.05, "working"], [T.fix, "fixed", 0.25],
     ...Array.from({ length: 25 }, (_, i) => [T.scroll + i / 42, "scrolled" + (i + 1), 0]),
-    [T.reply, "replied", 0.25], [T.resolve + 0.05, "resolved"], [T.create + 0.1, "created", 0.25],
+    [T.reply, "replied", 0.25], [T.resolve + 0.05, "resolved"],
   ];
 
   const middle = (b, dx = 0.5, dy = 0.5) => ({ x: b.x + b.w * dx, y: b.y + b.h * dy });
@@ -80,9 +86,11 @@ function film({ OUT, WIDE, NARROW, stills, places, typed }) {
     [T.type + typed / TYPE_RATE + 0.05, T.comment - 0.12, middle(places.comment)],
     [16.35, T.request - 0.15, middle(places.request)],
     [17.7, 18.3, { x: 640, y: 330 }],
-    [21.75, T.resolve - 0.12, middle(places.resolve)],
-    [22.8, T.create - 0.15, middle(places.create)],
-    [24.3, 24.95, { x: 560, y: 420 }],
+    [21.15, T.resolve - 0.12, middle(places.resolve)],
+  ];
+  const CREATE_PATH = [
+    [T.back, T.back, { x: 900, y: 470 }],
+    [23.05, T.create - 0.15, middle(places.createWide)],
   ];
   const CLICKS = [T.files, T.add, T.comment, T.request, T.resolve, T.create];
   /** The pointer hides while the reviewer types, as macOS's does. */
@@ -212,7 +220,20 @@ function film({ OUT, WIDE, NARROW, stills, places, typed }) {
     );
   }
 
+  /** The whole window again: Create on GitHub, and the row leaves Local for My pull requests. */
+  function moveWindow(at, t) {
+    const h = at.w * (WIDE.height / WIDE.width), k = at.w / WIDE.width, { sidebar } = places;
+    const u = ramp(t, T.created, 0.2);
+    if (u < 1) g.drawImage(images.reviewed, at.x, at.y, at.w, h);
+    faded(u, () => g.drawImage(images.onGitHub, at.x, at.y, at.w, h));
+    // The sidebar starts a moment later than in the app, once the viewer has seen the click.
+    if (t < T.created) return;
+    const i = Math.min(moves - 1, Math.max(0, Math.round((t - T.move) * OUT.fps)));
+    g.drawImage(images["move" + i], at.x + sidebar.x * k, at.y + sidebar.y * k, sidebar.w * k, sidebar.h * k);
+  }
+
   function wideWindow(at, t) {
+    if (t >= T.back) return moveWindow(at, t);
     g.drawImage(images.wide, at.x, at.y, at.w, at.w * (WIDE.height / WIDE.width));
     // A row is empty until its card is there.
     places.rows.forEach((row, i) => {
@@ -296,15 +317,15 @@ function film({ OUT, WIDE, NARROW, stills, places, typed }) {
     }
 
     if (t >= T.window) {
-      // The wide window rises, and turns into the narrow one.
+      // The wide window rises, turns into the narrow one for the review, and back.
       const windowY = mix(OUT.height + 60, WIDE_AT.y, ramp(t, T.window, 0.8, out));
-      const u = ramp(t, T.review, 0.7, inOut);
+      const u = ramp(t, T.review, 0.7, inOut) * (1 - ramp(t, T.back, 0.7, inOut));
       const at = { x: mix(WIDE_AT.x, NARROW_AT.x, u), y: mix(windowY, NARROW_AT.y, u) + 40 * leave, w: mix(WIDE_AT.w, NARROW_AT.w, u), h: mix(WIDE_AT.h, NARROW_AT.h, u) };
       faded(1 - leave, () =>
         panel(at, 22, INK, () => {
           if (u < 1) wideWindow(at, t);
           faded(ramp(u, 0.12, 0.3), () => narrowWindow(at, t));
-          if (u < 0.5) faded(1 - 2 * u, () => pointer(t, WIDE_PATH, at, WIDE.width));
+          if (u < 0.5) faded(1 - 2 * u, () => pointer(t, t < T.back ? WIDE_PATH : CREATE_PATH, at, WIDE.width));
           else if (u === 1) pointer(t, NARROW_PATH, at, NARROW.width);
         }),
       );
