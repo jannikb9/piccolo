@@ -110,7 +110,7 @@ function FieldActions({
           {String(error)}
         </span>
       ) : (
-        <span className="flex-1 px-1 text-[11px] text-fg-faint">{hint}</span>
+        <span className="min-w-0 flex-1 truncate px-1 text-[11px] text-fg-faint">{hint}</span>
       )}
       <Button onClick={onCancel}>Cancel</Button>
       <Button variant="primary" disabled={!canSubmit || pending} onClick={onSubmit}>
@@ -254,7 +254,8 @@ export function ThreadCard({ thread, note }: { thread: Thread | GeneralThread; n
       {thread.messages.map((message, i) => (
         <MessageRow key={message.id} message={message} isFirst={i === 0} />
       ))}
-      <div className="flex items-start gap-2 border-t border-border-subtle p-2">
+      {/* In a narrow card, the buttons move below an open reply. */}
+      <div className="flex flex-wrap items-start justify-end gap-2 border-t border-border-subtle p-2">
         <ReplyBox threadId={thread.id} />
         {thread.resolved ? (
           <Button
@@ -267,7 +268,7 @@ export function ThreadCard({ thread, note }: { thread: Thread | GeneralThread; n
             {thread.dismissed ? "Reopen" : "Unresolve"}
           </Button>
         ) : (
-          <>
+          <div className="flex shrink-0 gap-2">
             <Tooltip label="Disregard this comment, but keep it so agents don't raise it again">
               <Button
                 onClick={() => {
@@ -291,7 +292,7 @@ export function ThreadCard({ thread, note }: { thread: Thread | GeneralThread; n
               <CheckCircle2 className="size-3.5" />
               Resolve
             </Button>
-          </>
+          </div>
         )}
       </div>
     </Card>
@@ -508,7 +509,7 @@ function ReplyBox({ threadId }: { threadId: number }) {
   const submit = () =>
     canSubmit && reply.mutate({ id: threadId, body: draft, images }, { onSuccess: () => setReplyDraft(threadId, null) });
   return (
-    <div className="min-w-0 flex-1 rounded-lg border border-border bg-bg focus-within:border-border-strong">
+    <div className="min-w-0 flex-[1_1_320px] rounded-lg border border-border bg-bg focus-within:border-border-strong">
       <CommentField
         imageKey={key}
         value={draft}
